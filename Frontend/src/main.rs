@@ -29,6 +29,7 @@ mod memory;
 mod page;
 mod proxy;
 mod register;
+mod snapshot;
 mod state;
 mod tabs;
 

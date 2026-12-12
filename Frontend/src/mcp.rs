@@ -15,10 +15,11 @@ use serde_json::{Value, json};
 
 use crate::NAME;
 use crate::page::{self, Asked};
+use crate::snapshot::{self, Then};
 use crate::state::Shared;
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 5] = ["list_frontends", "open_frontend", "list_tabs", "close_tab", "get_memory"];
+pub const NAMES: [&str; 8] = ["list_frontends", "open_frontend", "list_tabs", "close_tab", "get_memory", "take_snapshot", "take_screenshot", "zoom"];
 
 /// What a tool takes that takes nothing.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -64,6 +65,22 @@ pub struct OfTab {
     pub tab: String,
 }
 
+/// What `zoom` takes.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Zoom {
+    /// The tab.
+    pub tab: String,
+    /// The left edge of the part, in the screenshot's pixels.
+    pub x0: f64,
+    /// Its top edge.
+    pub y0: f64,
+    /// Its right edge, past `x0` by 8 at least.
+    pub x1: f64,
+    /// Its bottom edge, past `y0` by 8 at least.
+    pub y1: f64,
+}
+
 /// A tool: its name, what it does, and what it takes.
 fn tool<P: JsonSchema>(name: &'static str, description: &str) -> Tool {
     let schema = serde_json::to_value(schemars::schema_for!(P)).ok().and_then(|value| value.as_object().cloned()).unwrap_or_default();
@@ -87,7 +104,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<Open>(
             "open_frontend",
-            "Open a tab on a tool's frontend, by the frontend's `link`, or answer the tab already open on it: one frontend has one tab. Answers the `tab`, which every other tool here takes, the `link` and `tool` it is connected to, its page's `title` and `path`, and `opened_now`, whether this call opened it. Opening starts the tool behind it where it is stopped. A tab stays open, and may keep that tool running, until `close_tab` closes it: nothing closes it for you. Refused, with why, where the tool is not found, is not this agent's to open, or has no frontend.",
+            "Open a tab on a tool's frontend, by the frontend's `link`, or answer the tab already open on it: one frontend has one tab. Answers the `tab`, which every other tool here takes, the `link` and `tool` it is connected to, its page's `title` and `path`, and `opened_now`, whether this call opened it; and then a snapshot of the page, as `take_snapshot` answers one. Opening starts the tool behind it where it is stopped. A tab stays open, and may keep that tool running, until `close_tab` closes it: nothing closes it for you. Refused, with why, where the tool is not found, is not this agent's to open, or has no frontend.",
         ),
         tool::<Nothing>(
             "list_tabs",
@@ -98,6 +115,15 @@ pub fn all() -> Vec<Tool> {
             "get_memory",
             "What memory is in use, in bytes: for each tab its `memory`, for the `browser` what all its processes hold together, and for the `container` what is `used`, the `most_used` it has been, its `limit`, and what is `free`. A tab on a page that shows a remote desktop holds a few hundred megabytes. Use it to tell whether another tab would fit, or which to close. A number that could not be read is null. It takes nothing.",
         ),
+        tool::<OfTab>(
+            "take_snapshot",
+            "A `tab`'s page as text: the way to read a page, and to find what to act on. One line is one thing, indented beneath what holds it: its role, its name, and what is so of it, as `- button \"Save\" [ref=e3]`, and text as `- text: …`. What can be acted on has a `ref`, which `click`, `fill` and the like take; a reference is an element's for as long as the element lasts, and is good only from the last snapshot. A canvas and an image are stated with where they are, `[box=x,y,width,height]`: what is inside one, such as a remote desktop, is not text, and is seen with `take_screenshot` and reached by a point. The first line says the tab, its link, its page's title and path.",
+        ),
+        tool::<OfTab>(
+            "take_screenshot",
+            "A `tab`'s page as an image, 1280 by 800 pixels: what a person would see. Use it where a snapshot cannot say what is there, as inside a canvas, which is how a remote desktop is shown. A point's `x` and `y`, which `click_at` and the like take, are this image's pixels, counted from its top left corner.",
+        ),
+        tool::<Zoom>("zoom", "A part of a `tab`'s page as an image, shown up to four times as large: for what is too small to read in a screenshot. The part is `x0`, `y0`, `x1`, `y1`, in the screenshot's pixels. A point in the answer is not a point of the page: read with it, and point with the screenshot."),
     ]
 }
 
@@ -106,7 +132,6 @@ pub enum Answered {
     /// A value, sent as structured content.
     Value(Value),
     /// Content, as it is.
-    #[expect(dead_code, reason = "no tool answers an image yet")]
     Content(Vec<ContentBlock>),
 }
 
@@ -145,7 +170,9 @@ async fn answer(state: &Shared, name: &str, arguments: JsonObject) -> Result<Ans
             let (tab, opened_now) = state.tabs.opened(state, &link).await?;
             let mut said = tab.said().await;
             said["opened_now"] = json!(opened_now);
-            Ok(Answered::Value(said))
+            let mut content = vec![ContentBlock::text(said.to_string())];
+            content.extend(snapshot::looked(&tab, Then::Snapshot).await);
+            Ok(Answered::Content(content))
         }
         "list_tabs" => {
             parameters::<Nothing>(arguments)?;
@@ -155,6 +182,19 @@ async fn answer(state: &Shared, name: &str, arguments: JsonObject) -> Result<Ans
         "get_memory" => {
             parameters::<Nothing>(arguments)?;
             Ok(Answered::Value(state.tabs.memory().await))
+        }
+        "take_snapshot" => {
+            let tab = state.tabs.tab(&parameters::<OfTab>(arguments)?.tab).await?;
+            Ok(Answered::Content(vec![ContentBlock::text(snapshot::snapshot(&tab).await?)]))
+        }
+        "take_screenshot" => {
+            let tab = state.tabs.tab(&parameters::<OfTab>(arguments)?.tab).await?;
+            snapshot::screenshot(&tab, None).await.map(Answered::Content)
+        }
+        "zoom" => {
+            let Zoom { tab, x0, y0, x1, y1 } = parameters(arguments)?;
+            let tab = state.tabs.tab(&tab).await?;
+            snapshot::screenshot(&tab, Some([x0, y0, x1, y1])).await.map(Answered::Content)
         }
         _ => Err(format!("there is no tool named {name}")),
     }

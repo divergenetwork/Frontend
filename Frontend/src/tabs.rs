@@ -39,6 +39,7 @@ use crate::door::Hold;
 use crate::link::Tool;
 use crate::memory;
 use crate::proxy::Proxy;
+use crate::snapshot::References;
 use crate::state::Shared;
 
 /// How wide and how tall a tab's page is, in pixels: what a
@@ -95,11 +96,13 @@ pub struct Tab {
     used: Mutex<DateTime<Utc>>,
     /// The question its page asks now, where it asks one: rule 7.
     pub dialog: Mutex<Option<Dialog>>,
+    /// The references its snapshots give: see
+    /// [`snapshot`](crate::snapshot).
+    pub references: Mutex<References>,
 }
 
 impl Tab {
     /// Ask the browser one thing of this tab.
-    #[expect(dead_code, reason = "what reads and drives a page comes next")]
     pub async fn told(&self, method: &str, params: Value) -> Result<Value, String> {
         self.control.told(Some(&self.session), method, params).await
     }
@@ -308,7 +311,7 @@ impl Tabs {
         };
         open.ever += 1;
         let now = Utc::now();
-        let tab = Arc::new(Tab { id: format!("t{}", open.ever), tool, proxy, control, context, target, session, process, opened: now, used: Mutex::new(now), dialog: Mutex::new(None) });
+        let tab = Arc::new(Tab { id: format!("t{}", open.ever), tool, proxy, control, context, target, session, process, opened: now, used: Mutex::new(now), dialog: Mutex::new(None), references: Mutex::new(References::default()) });
         open.tabs.push(Arc::clone(&tab));
         // Rule 5.
         if open.hold.is_none() {
@@ -318,7 +321,6 @@ impl Tabs {
     }
 
     /// The tab `id`, used now. An error where there is none: rule 8.
-    #[cfg_attr(not(test), expect(dead_code, reason = "what reads and drives a page comes next"))]
     pub async fn tab(&self, id: &str) -> Result<Arc<Tab>, String> {
         let mut open = self.open.lock().await;
         if open.browser.as_ref().is_some_and(|browser| browser.control.ended()) {
