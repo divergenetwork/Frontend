@@ -9,8 +9,9 @@
 //!    to have it.
 //! 2. **One line is one thing**, indented beneath what holds it: its
 //!    role, its name in quotes, and what is so of it, as `- button
-//!    "Save" [ref=e3]`. Text is `- text: …`. What only groups other
-//!    things, and has no name, is not a line.
+//!    "Save" [ref=e3]`. Text is `- text: …`, a line for what reads as
+//!    one, however many pieces the page wrote it in. What only groups
+//!    other things, and has no name, is not a line.
 //! 3. **What can be acted on has a reference**, `e1`, `e2`, and so on:
 //!    a button, a link, a field, a choice. So has a canvas and an
 //!    image, which are stated with where they are, `[box=x,y,width,
@@ -52,6 +53,10 @@ const GROUPING: [&str; 16] = ["none", "generic", "RootWebArea", "paragraph", "gr
 
 /// The roles that are never a line: a part of a line of text.
 const WITHIN_TEXT: [&str; 2] = ["InlineTextBox", "LineBreak"];
+
+/// The roles that are text: a piece of it, and what marks an item of
+/// a list.
+const TEXT: [&str; 2] = ["StaticText", "ListMarker"];
 
 /// The references of a tab: rules 4 and 5.
 #[derive(Debug, Default)]
@@ -136,46 +141,62 @@ impl Writing<'_> {
         }
     }
 
-    /// What is beneath a node, each at `depth`.
+    /// What is beneath a node, each at `depth`. The pieces of text
+    /// that follow one another there are one line, as they read: a
+    /// page writes a sentence in pieces wherever a part of it is
+    /// marked. A line break ends the line.
     fn within(&mut self, id: &str, depth: usize) {
+        let mut reads = String::new();
         for child in self.children.get(id).cloned().unwrap_or_default() {
-            self.line(child, depth);
+            let node = self.by_id.get(child).copied();
+            let role = node.and_then(|node| text(node, "role")).unwrap_or("none");
+            let ignored = node.is_some_and(|node| node.get("ignored").and_then(Value::as_bool) == Some(true));
+            if !ignored && TEXT.contains(&role) {
+                reads.push_str(node.and_then(|node| stated(node, "name")).and_then(Value::as_str).unwrap_or_default());
+                continue;
+            }
+            self.read(&mut reads, depth);
+            if role != "LineBreak" {
+                self.line(child, depth);
+            }
         }
+        self.read(&mut reads, depth);
+    }
+
+    /// A line of text, written where there is any, and begun again.
+    fn read(&mut self, reads: &mut String, depth: usize) {
+        let line = reads.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !line.is_empty() {
+            self.out.push_str(&format!("{}- text: {line}\n", "  ".repeat(depth)));
+        }
+        reads.clear();
     }
 
     /// One node, and what is beneath it, at `depth`.
     fn line(&mut self, id: &str, depth: usize) {
         let Some(node) = self.by_id.get(id).copied() else { return };
         let role = text(node, "role").unwrap_or("none");
-        if WITHIN_TEXT.contains(&role) {
+        // Text is written by what holds it: see `within`.
+        if WITHIN_TEXT.contains(&role) || TEXT.contains(&role) {
             return;
         }
         let ignored = node.get("ignored").and_then(Value::as_bool).unwrap_or(false);
         let name = text(node, "name");
         // Rule 2: what only groups is not a line, and what is beneath it is where it would be.
-        let said = !ignored && role != "RootWebArea" && (role == "StaticText" || !(GROUPING.contains(&role) && name.is_none()));
+        let said = !ignored && role != "RootWebArea" && !(GROUPING.contains(&role) && name.is_none());
         if !said {
             return self.within(id, depth);
         }
-        let indent = "  ".repeat(depth);
-        if role == "StaticText" {
-            if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
-                self.out.push_str(&format!("{indent}- text: {}\n", name.split_whitespace().collect::<Vec<_>>().join(" ")));
-            }
-            return;
-        }
-        let mut written = format!("{indent}- {}", role.to_lowercase());
+        let mut written = format!("{}- {}", "  ".repeat(depth), role.to_lowercase());
         if let Some(name) = name {
             written.push(' ');
             written.push_str(&quoted(name));
         }
-        if let Some(value) = stated(node, "value").filter(|value| !value.is_null()) {
-            let value = value.as_str().map_or_else(|| value.to_string(), str::to_string);
-            if !value.is_empty() && Some(value.as_str()) != name {
-                written.push_str(&format!(" value={}", quoted(&value)));
-            }
+        let value = stated(node, "value").filter(|value| !value.is_null()).map(|value| value.as_str().map_or_else(|| value.to_string(), str::to_string)).filter(|value| !value.is_empty());
+        if let Some(value) = value.as_deref().filter(|value| Some(*value) != name) {
+            written.push_str(&format!(" value={}", quoted(value)));
         }
-        if let Some(level) = property(node, "level").and_then(Value::as_i64) {
+        if let Some(level) = property(node, "level").and_then(Value::as_i64).filter(|_| role == "heading") {
             written.push_str(&format!(" [level={level}]"));
         }
         for so in ["disabled", "focused", "required", "readonly", "multiline"] {
@@ -205,11 +226,11 @@ impl Writing<'_> {
         }
         self.out.push_str(&written);
         self.out.push('\n');
-        // What is named by its own text says that text once.
+        // What is named by its own text says that text once, and so does a field that holds it.
         let mut held = String::new();
         self.beneath(id, &mut held);
         let same = |a: &str, b: &str| a.split_whitespace().collect::<String>() == b.split_whitespace().collect::<String>();
-        if name.is_some_and(|name| same(name, &held)) {
+        if name.is_some_and(|name| same(name, &held)) || value.as_deref().is_some_and(|value| same(value, &held)) {
             return;
         }
         self.within(id, depth + 1);
@@ -473,4 +494,47 @@ mod tests {
         assert_eq!(serde_json::to_value(looked(&tab, Then::Snapshot).await).expect("JSON")[0]["text"], json!(read));
         state.tabs.closed("t1").await.expect("closed");
     }
+
+    #[tokio::test]
+    async fn text_is_written_as_it_reads() {
+        use crate::proxy::tests::{named, tool};
+        use crate::tabs::tests::handed;
+        if !crate::browser::for_tests() {
+            return;
+        }
+        let address = tool().await;
+        let state = handed(&[(&named(), &address)]);
+        let (tab, _) = state.tabs.opened(&state, &named().link()).await.expect("opened");
+        crate::act::navigate(&tab, Some("/frontend/text"), None).await.expect("sent");
+        // Rule 2: a sentence written in pieces is a line, a block is its own, a field's value is said once.
+        let expected = [
+            "tab t1 · diverge://dependency-tools/77aa/9f2c/0/frontend · \"Text\" · /frontend/text",
+            "- text: Paste this, exactly, and Save.",
+            "- text: One",
+            "- text: Two",
+            "- list",
+            "  - listitem",
+            "    - text: • Sign in to the console.",
+            "  - listitem",
+            "    - text: • Then",
+            "    - link \"go home\" [ref=e1]",
+            "    - text: now.",
+            "- text: threefour",
+            "- text: five",
+            "- text: code here",
+            "- text: Key",
+            "- textbox \"Key\" value=\"abc\" [ref=e2]",
+            "- table",
+            "  - row",
+            "    - columnheader \"Name\"",
+            "    - columnheader \"Size\"",
+            "  - row",
+            "    - cell \"a.txt\"",
+            "    - cell \"12\"",
+            "",
+        ];
+        assert_eq!(snapshot(&tab).await.expect("a snapshot"), expected.join("\n"));
+        state.tabs.closed("t1").await.expect("closed");
+    }
+
 }

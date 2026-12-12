@@ -15,8 +15,9 @@
 //!    nothing is counted twice.
 //! 3. **A tab's memory is its own process's.** Each tab is a site of
 //!    its own, so the browser gives it a process of its own, which is
-//!    the one that appeared when the tab was opened. A tab whose
-//!    process could not be told apart then has no memory stated.
+//!    the one that appeared when the tab was opened, and is no part of
+//!    the browser's own face. A tab whose process could not be told
+//!    apart then has no memory stated.
 //! 4. **What cannot be read is absent**, and never guessed: outside a
 //!    container, there is no count of one.
 
@@ -51,6 +52,16 @@ pub async fn processes(control: &Control) -> Vec<(u32, String)> {
 /// Rule 3.
 pub async fn renderers(control: &Control) -> Vec<u32> {
     processes(control).await.into_iter().filter(|(_, kind)| kind == "renderer").map(|(id, _)| id).collect()
+}
+
+/// Whether a process that shows pages shows a page of a tab's, and not
+/// a part of the browser's own face, which the browser also makes one
+/// of for each tab: rule 3. One that cannot be read is taken to.
+pub async fn shows_a_page(process: u32) -> bool {
+    match tokio::fs::read(format!("/proc/{process}/cmdline")).await {
+        Ok(started_with) => !String::from_utf8_lossy(&started_with).contains("--top-chrome-webui"),
+        Err(_) => true,
+    }
 }
 
 /// What `rollup`, a process's `smaps_rollup`, says it holds, in

@@ -312,10 +312,14 @@ impl Tabs {
                 let session = session.get("sessionId").and_then(Value::as_str).ok_or("the browser gave the tab no session")?.to_string();
                 control.told(Some(&session), "Page.enable", json!({})).await?;
                 control.told(Some(&session), "Emulation.setDeviceMetricsOverride", json!({ "width": SIZE.0, "height": SIZE.1, "deviceScaleFactor": 1, "mobile": false })).await?;
-                // A page of the tab's may read and write the browser's
-                // clipboard, as a page a person looks at may once they
-                // allow it. One that could not be allowed still loads.
-                let _ = control.told(None, "Browser.grantPermissions", json!({ "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"], "origin": proxy.origin(), "browserContextId": context })).await;
+                // A page of the tab's may write the browser's clipboard,
+                // which is what its Copy does, and may not read it: the
+                // browser has one clipboard for every tab, so a page that
+                // read it would read what another tab's page copied.
+                // What is there is pasted by a key, which is the agent's
+                // doing. Granting one thing refuses the rest. A page
+                // that could not be allowed still loads.
+                let _ = control.told(None, "Browser.grantPermissions", json!({ "permissions": ["clipboardSanitizedWrite"], "origin": proxy.origin(), "browserContextId": context })).await;
                 // A page saves no file: there is no one to have it, and
                 // the container's disk is small.
                 let _ = control.told(None, "Browser.setDownloadBehavior", json!({ "behavior": "deny", "browserContextId": context })).await;
@@ -365,7 +369,12 @@ impl Tabs {
         };
         // Its process: the one that was not there before. Where there
         // is not exactly one such, it cannot be told.
-        let appeared: Vec<u32> = memory::renderers(&control).await.into_iter().filter(|process| !before.contains(process)).collect();
+        let mut appeared = Vec::new();
+        for process in memory::renderers(&control).await {
+            if !before.contains(&process) && memory::shows_a_page(process).await {
+                appeared.push(process);
+            }
+        }
         let process = match appeared.as_slice() {
             [process] => Some(*process),
             _ => None,

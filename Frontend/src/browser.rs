@@ -207,8 +207,9 @@ pub fn started_with(profile: &str, refuser: u16) -> Vec<String> {
         "--disable-default-apps",
         "--disable-extensions",
         // No renderer kept warm, no page kept for Back, no process of
-        // its own for sound.
-        "--disable-features=SpareRendererForSitePerProcess,BackForwardCache,Translate,MediaRouter,AudioServiceOutOfProcess",
+        // its own for sound, and none for an address bar there is none
+        // of.
+        "--disable-features=SpareRendererForSitePerProcess,BackForwardCache,Translate,MediaRouter,AudioServiceOutOfProcess,WebUIOmniboxPopup",
         "--disk-cache-size=33554432",
         "--window-size=1280,800",
         // Rule 3: nothing bypasses the proxy, the loopback included.

@@ -18,7 +18,9 @@
 //!    refused, saying what it holds.
 //! 5. **A key is named as a browser names it**: `Enter`, `Tab`,
 //!    `ArrowDown`, `a`. A chord is its keys joined by `+`, modifiers
-//!    first, as `Control+V`.
+//!    first, as `Control+V`. A chord that is a browser's own, to
+//!    select all, copy, cut, paste, undo or redo, does that, as it
+//!    does under a person's hands.
 //! 6. **A page is left a moment to answer** before it is looked at
 //!    again: what an action sets off is seldom done at once.
 //! 7. **A page that opens a dialog stops there.** Whatever was being
@@ -226,10 +228,33 @@ fn chord(written: &str) -> Result<(Vec<(Key, u64)>, Key), String> {
     Ok((modifiers, key))
 }
 
+/// What the browser does itself at a chord: rule 5. A browser that is
+/// told of a key does not look it up, as it does one from a keyboard,
+/// so it is told this with it.
+fn command(key: &Key, modifiers: u64) -> Option<&'static str> {
+    let shifted = modifiers & SHIFT != 0;
+    if modifiers & !SHIFT != CONTROL && modifiers & !SHIFT != META {
+        return None;
+    }
+    match (key.key.to_ascii_lowercase().as_str(), shifted) {
+        ("a", false) => Some("selectAll"),
+        ("c", false) => Some("copy"),
+        ("x", false) => Some("cut"),
+        ("v", false) => Some("paste"),
+        ("v", true) => Some("pasteAndMatchStyle"),
+        ("z", false) => Some("undo"),
+        ("z", true) | ("y", false) => Some("redo"),
+        _ => None,
+    }
+}
+
 /// A key pressed, or let go, with `modifiers` held: rule 1. With
 /// `types`, a key that types anything types it.
 async fn keyed(tab: &Tab, key: &Key, down: bool, modifiers: u64, types: bool) -> Result<bool, String> {
     let mut event = json!({ "type": if down { "rawKeyDown" } else { "keyUp" }, "key": key.key, "code": key.code, "windowsVirtualKeyCode": key.number, "nativeVirtualKeyCode": key.number, "modifiers": modifiers });
+    if let (true, Some(command)) = (down, command(key, modifiers)) {
+        event["commands"] = json!([command]);
+    }
     if let (true, true, Some(text)) = (down, types, &key.text) {
         event["type"] = json!("keyDown");
         event["text"] = json!(text);
@@ -617,6 +642,18 @@ mod tests {
     }
 
     #[test]
+    fn a_chord_that_is_the_browsers_own_does_it() {
+        let of = |written: &str| {
+            let (modifiers, key) = chord(written).expect("a chord");
+            command(&key, modifiers.iter().fold(0, |held, (_, bit)| held | bit))
+        };
+        assert_eq!((of("Control+a"), of("Control+C"), of("Meta+x"), of("Control+V"), of("Control+z")), (Some("selectAll"), Some("copy"), Some("cut"), Some("paste"), Some("undo")));
+        assert_eq!((of("Control+Shift+Z"), of("Control+y"), of("Control+Shift+V")), (Some("redo"), Some("redo"), Some("pasteAndMatchStyle")));
+        // A key by itself, with Shift or Alt, or another letter, is no command.
+        assert_eq!((of("a"), of("Shift+A"), of("Alt+a"), of("Control+Alt+a"), of("Control+b"), of("Control+Enter")), (None, None, None, None, None, None));
+    }
+
+    #[test]
     fn a_point_is_within_the_page() {
         assert_eq!((point(0.0, 0.0), point(1279.0, 799.5)), (Ok((0.0, 0.0)), Ok((1279.0, 799.5))));
         for (x, y) in [(-1.0, 5.0), (1280.0, 5.0), (5.0, 800.0), (f64::NAN, 1.0)] {
@@ -716,6 +753,15 @@ mod tests {
         click(tab, &of("- button \"Clear\""), false).await.expect("a click");
         click(tab, &of("- button \"Save\""), false).await.expect("a click");
         until(|| said("[saved /two words & more /Green/false/"), "what was typed was added to the field, and Enter after it").await;
+
+        // Rule 5: a chord that is the browser's own does it: all of a field is selected, and typed over.
+        click(tab, &of("- textbox \"Name\""), false).await.expect("a click");
+        type_text(tab, "first", false).await.expect("typed");
+        press_key(tab, "Control+a").await.expect("a chord");
+        type_text(tab, "zed", false).await.expect("typed");
+        click(tab, &of("- button \"Clear\""), false).await.expect("a click");
+        click(tab, &of("- button \"Save\""), false).await.expect("a click");
+        until(|| said("[saved zed/"), "all of the field was selected, and typed over").await;
 
         // Rule 7: a dialog stops what opened it, and everything else, until it is answered.
         click(tab, &of("- button \"Clear\""), false).await.expect("a click");

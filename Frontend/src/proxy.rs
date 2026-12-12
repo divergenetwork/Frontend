@@ -400,6 +400,17 @@ at('pad').onkeydown = event => say('key ' + (event.ctrlKey ? 'C-' : '') + (event
 at('pad').oncontextmenu = event => event.preventDefault();
 </script>"#;
 
+    /// A page of text, as pages write it: in pieces, some of them
+    /// marked, in blocks and in lines.
+    const TEXT: &str = r#"<!doctype html><title>Text</title>
+<p>Paste <b>this</b>, exactly, and <i>Save</i>.</p>
+<div>One</div><div>Two</div>
+<ul><li><b>Sign in</b> to the console.</li><li>Then <a href="/frontend/">go home</a> now.</li></ul>
+<span>three</span><span>four</span><br>five
+<pre>code here</pre>
+<label>Key <input value="abc"></label>
+<table><tr><th>Name</th><th>Size</th></tr><tr><td>a.txt</td><td>12</td></tr></table>"#;
+
     /// A tool's program, for a test: a frontend beneath `/frontend`,
     /// and something beside it that is none of a frontend's. Answers
     /// the address it is at.
@@ -407,6 +418,7 @@ at('pad').oncontextmenu = event => event.preventDefault();
         let app = axum::Router::new()
             .route("/frontend/", axum::routing::get(|| async { Html("<!doctype html><title>Fake tool</title><h1>hello</h1><button id=\"go\">Go</button><input id=\"name\" aria-label=\"Name\">") }))
             .route("/frontend/act", axum::routing::get(|| async { Html(ACT) }))
+            .route("/frontend/text", axum::routing::get(|| async { Html(TEXT) }))
             .route("/frontend/echo", axum::routing::post(|body: Bytes| async move { body }))
             .route("/frontend/headers", axum::routing::get(|headers: HeaderMap| async move { axum::Json(headers.iter().map(|(name, value)| (name.to_string(), json!(value.to_str().unwrap_or_default()))).collect::<serde_json::Map<String, Value>>()) }))
             .route(

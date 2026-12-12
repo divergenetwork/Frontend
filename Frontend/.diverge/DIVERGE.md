@@ -298,6 +298,11 @@ cookies, is its own, and is gone when it is closed.
 Every request a page makes goes to the daemon as the agent's tool,
 which is who the frontend is told is asking.
 
+**A page may copy, and may not read what was copied.** The browser
+has one clipboard for all its tabs. A page writes to it, as its Copy
+button does, and no page reads it of its own accord: what is there is
+pasted with `press_key` and `Control+V`, which is the agent's doing.
+
 **The tool runs nothing in a page**, and gives the agent no way to.
 A click is the pointer pressed and let go, a key is a key, and what is
 read is what the browser itself says of the page.
@@ -358,6 +363,9 @@ point's `x` and `y` are counted in, from the top left corner.
   the text of one of its options, a checkbox or a radio `true` or
   `false`. A select with no such option is refused, with the options
   it has.
+- **A chord that is the browser's own does it.** `Control+A`,
+  `Control+C`, `Control+X`, `Control+V` and `Control+Z` select all,
+  copy, cut, paste and undo, as they do under a person's hands.
 - **A remote desktop is used by point and by key.** `take_screenshot`
   shows it, `click_at` presses in it, and `type_text` and `press_key`
   send it keys once it has been clicked.
