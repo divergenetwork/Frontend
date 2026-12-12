@@ -368,12 +368,44 @@ pub mod tests {
     use crate::door::Doors;
     use crate::state::State;
 
+    /// A page that says what is done to it: its fields, a pad that
+    /// states each press, key and turn of the wheel, a dialog, and
+    /// something that comes late.
+    const ACT: &str = r#"<!doctype html><title>Act</title><body style="margin:0">
+<h1>Act</h1>
+<input id="who" aria-label="Name" value="old">
+<textarea id="notes" aria-label="Notes"></textarea>
+<select id="color" aria-label="Color"><option>Red</option><option disabled>Grey</option><option>Green</option><option value="b">Blue sky</option></select>
+<label><input type="checkbox" id="agree"> Agree</label>
+<button id="save">Save</button> <button id="ask">Ask</button> <button id="later">Later</button> <button id="clear">Clear</button>
+<a href="/frontend/">Home</a>
+<p id="out"></p>
+<div id="pad" tabindex="0" style="position:absolute;left:0;top:400px;width:1280px;height:400px;background:#ccd"></div>
+<script>
+const at = id => document.getElementById(id);
+const say = text => { at('out').textContent += '[' + text + ']'; };
+let changed = 0, moved = 0;
+at('color').onchange = () => { changed++; };
+at('save').onclick = () => say('saved ' + at('who').value + '/' + at('notes').value + '/' + at('color').value + '/' + at('agree').checked + '/' + changed);
+at('save').ondblclick = () => say('twice');
+at('ask').onclick = () => { say('confirm ' + confirm('Sure?')); say('prompt ' + prompt('Who?', 'nobody')); };
+at('later').onclick = () => setTimeout(() => say('arrived'), 900);
+at('clear').onclick = () => { at('out').textContent = ''; };
+at('pad').onmousedown = event => say('down ' + event.clientX + ',' + event.clientY + ' ' + event.button + ' ' + event.detail);
+at('pad').onmousemove = event => { if (event.buttons) moved++; };
+at('pad').onmouseup = event => say('up ' + event.clientX + ',' + event.clientY + ' ' + (moved > 5));
+at('pad').onwheel = event => say('wheel ' + event.deltaX + ',' + event.deltaY);
+at('pad').onkeydown = event => say('key ' + (event.ctrlKey ? 'C-' : '') + (event.shiftKey ? 'S-' : '') + event.key + ' ' + event.code);
+at('pad').oncontextmenu = event => event.preventDefault();
+</script>"#;
+
     /// A tool's program, for a test: a frontend beneath `/frontend`,
     /// and something beside it that is none of a frontend's. Answers
     /// the address it is at.
     pub async fn tool() -> String {
         let app = axum::Router::new()
             .route("/frontend/", axum::routing::get(|| async { Html("<!doctype html><title>Fake tool</title><h1>hello</h1><button id=\"go\">Go</button><input id=\"name\" aria-label=\"Name\">") }))
+            .route("/frontend/act", axum::routing::get(|| async { Html(ACT) }))
             .route("/frontend/echo", axum::routing::post(|body: Bytes| async move { body }))
             .route("/frontend/headers", axum::routing::get(|headers: HeaderMap| async move { axum::Json(headers.iter().map(|(name, value)| (name.to_string(), json!(value.to_str().unwrap_or_default()))).collect::<serde_json::Map<String, Value>>()) }))
             .route(

@@ -81,7 +81,6 @@ impl References {
 
     /// The element `reference` is, where the last snapshot had it:
     /// rule 5.
-    #[cfg_attr(not(test), expect(dead_code, reason = "what acts on an element comes next"))]
     pub fn element(&self, reference: &str) -> Result<i64, String> {
         self.last.get(reference).copied().ok_or_else(|| match self.last.is_empty() {
             true => format!("`{reference}` is no reference of this tab's: `take_snapshot` states them"),
@@ -296,6 +295,27 @@ pub async fn snapshot(tab: &Tab) -> Result<String, String> {
         true => format!("{heading}\n(the page says nothing: it is empty, or is still loading)\n"),
         false => format!("{heading}\n{written}"),
     })
+}
+
+/// What a tab's page says, as text and nothing else: every piece of
+/// its text and every name, each on a line. No reference is given by
+/// it, and none is changed.
+pub async fn says(tab: &Tab) -> Result<String, String> {
+    blocked(tab)?;
+    let tree = tab.told("Accessibility.getFullAXTree", json!({})).await?;
+    let mut said = String::new();
+    for node in tree.get("nodes").and_then(Value::as_array).into_iter().flatten() {
+        if node.get("ignored").and_then(Value::as_bool) == Some(true) || text(node, "role").is_some_and(|role| WITHIN_TEXT.contains(&role)) {
+            continue;
+        }
+        for member in ["name", "value"] {
+            if let Some(piece) = stated(node, member).and_then(Value::as_str).filter(|piece| !piece.trim().is_empty()) {
+                said.push_str(&piece.split_whitespace().collect::<Vec<_>>().join(" "));
+                said.push('\n');
+            }
+        }
+    }
+    Ok(said)
 }
 
 /// A screenshot of a tab's page: rules 6 and 8. With `part`, that part

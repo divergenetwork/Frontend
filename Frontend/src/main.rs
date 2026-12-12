@@ -19,6 +19,7 @@
 //! starts, and a program that is not listening then has failed to
 //! start. So the program listens before anything else.
 
+mod act;
 mod arguments;
 mod browser;
 mod daemon;

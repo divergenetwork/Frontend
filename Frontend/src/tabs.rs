@@ -59,6 +59,9 @@ pub struct Dialog {
     pub message: String,
     /// What a prompt offers as its answer.
     pub offered: Option<String>,
+    /// Which of the browser's dialogs it is, counted as they open: two
+    /// that say the same are two.
+    pub number: u64,
 }
 
 impl Dialog {
@@ -180,6 +183,7 @@ async fn emptied(open: &mut Open) {
 fn listening(state: Shared, control: Arc<Control>) {
     tokio::spawn(async move {
         let mut events = control.events();
+        let mut dialogs = 0;
         loop {
             let event = match events.recv().await {
                 Ok(event) => event,
@@ -191,6 +195,10 @@ fn listening(state: Shared, control: Arc<Control>) {
                     kind: event.params.get("type").and_then(Value::as_str).unwrap_or("alert").to_string(),
                     message: event.params.get("message").and_then(Value::as_str).unwrap_or_default().to_string(),
                     offered: event.params.get("defaultPrompt").and_then(Value::as_str).filter(|offered| !offered.is_empty()).map(str::to_string),
+                    number: {
+                        dialogs += 1;
+                        dialogs
+                    },
                 })),
                 "Page.javascriptDialogClosed" => Some(None),
                 _ => None,
