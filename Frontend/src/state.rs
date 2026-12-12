@@ -5,6 +5,8 @@ use std::sync::{Arc, OnceLock};
 use diverge_sdk::container_proxy::inside::Client;
 use diverge_sdk::daemon::key;
 
+use crate::door::Doors;
+
 /// What a registration gave the tool, once and for all.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Own {
@@ -17,8 +19,9 @@ pub struct Own {
 #[derive(Default)]
 pub struct State {
     /// The proxy, as one client: the daemon.
-    #[expect(dead_code, reason = "nothing is asked of the daemon yet")]
     pub client: Client,
+    /// The doors to other tools' frontends.
+    pub doors: Doors,
     /// What its registration gave it, once it is registered.
     pub own: OnceLock<Own>,
 }

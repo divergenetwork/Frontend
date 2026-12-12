@@ -19,8 +19,16 @@
 //! starts, and a program that is not listening then has failed to
 //! start. So the program listens before anything else.
 
+// What the tabs to come are made of is written and tested before
+// them: until they are, the program itself uses none of it.
+#![cfg_attr(not(test), expect(dead_code, reason = "the tabs that use the door and the proxy come next"))]
+
 mod arguments;
+mod daemon;
+mod door;
+mod link;
 mod mcp;
+mod proxy;
 mod register;
 mod state;
 
@@ -65,7 +73,7 @@ fn schema() {
 /// The server, for the container's life, bound on the loopback: the
 /// proxy is the only thing that dials it, and it is beside it.
 async fn serve() {
-    let state = Arc::new(State::default());
+    let state = Arc::new(State { doors: crate::door::Doors::of_environment(), ..State::default() });
     // No MCP session ends for being idle, and none for being slow to
     // begin. rmcp's defaults end a session after five minutes in which
     // neither side sent anything, and one that is not initialized in

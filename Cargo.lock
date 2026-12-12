@@ -644,12 +644,19 @@ name = "frontend"
 version = "1.0.0"
 dependencies = [
  "axum",
+ "bytes",
  "diverge-sdk",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
  "rmcp",
  "schemars",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-tungstenite 0.30.0",
 ]
 
 [[package]]

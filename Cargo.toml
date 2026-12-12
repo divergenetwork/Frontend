@@ -18,3 +18,10 @@ schemars = { version = "1.2.3" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 tokio = { version = "1.54.1", default-features = false, features = ["net", "rt-multi-thread", "sync"] }
+bytes = { version = "1.12.2" }
+futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
+http-body-util = { version = "0.1.5" }
+hyper = { version = "1.13.1", features = ["client", "server", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+reqwest = { version = "0.13.5", default-features = false }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake"] }
