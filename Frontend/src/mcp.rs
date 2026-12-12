@@ -346,7 +346,7 @@ pub fn all() -> Vec<Tool> {
         tool::<OfTab>("close_tab", "Close a `tab`. What its page held open is let go, so the tool behind it may stop, and what the page had kept is gone. Answers the tab `closed`, its `link`, and `tabs_left`. With the last tab closed the browser stops, and holds no memory."),
         tool::<Nothing>(
             "get_memory",
-            "What memory is in use, in bytes: for each tab its `memory`, for the `browser` what all its processes hold together, and for the `container` what is `used`, the `most_used` it has been, its `limit`, and what is `free`. A tab on a page that shows a remote desktop holds a few hundred megabytes. Use it to tell whether another tab would fit, or which to close. A number that could not be read is null. It takes nothing.",
+            "What memory is in use, in bytes: for each tab its `memory`, for the `browser` what all its processes hold together, and for the `container` what is `used`, the `most_used` it has been, its `limit`, and what is `free`. An ordinary page holds some tens of megabytes, one that shows a remote desktop about a hundred, and the browser itself about three hundred while any tab is open. Use it to tell whether another tab would fit, or which to close. A number that could not be read is null. It takes nothing.",
         ),
         tool::<OfTab>(
             "take_snapshot",

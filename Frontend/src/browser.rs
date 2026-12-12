@@ -206,6 +206,9 @@ pub fn started_with(profile: &str, refuser: u16) -> Vec<String> {
         "--disable-sync",
         "--disable-default-apps",
         "--disable-extensions",
+        // Nor the browser's own, which it would run a process of for
+        // every tab.
+        "--disable-component-extensions-with-background-pages",
         // No renderer kept warm, no page kept for Back, no process of
         // its own for sound, and none for an address bar there is none
         // of.

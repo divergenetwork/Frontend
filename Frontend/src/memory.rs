@@ -59,7 +59,10 @@ pub async fn renderers(control: &Control) -> Vec<u32> {
 /// of for each tab: rule 3. One that cannot be read is taken to.
 pub async fn shows_a_page(process: u32) -> bool {
     match tokio::fs::read(format!("/proc/{process}/cmdline")).await {
-        Ok(started_with) => !String::from_utf8_lossy(&started_with).contains("--top-chrome-webui"),
+        Ok(started_with) => {
+            let started_with = String::from_utf8_lossy(&started_with);
+            !started_with.contains("--top-chrome-webui") && !started_with.contains("--extension-process")
+        }
         Err(_) => true,
     }
 }

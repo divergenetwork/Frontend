@@ -383,9 +383,10 @@ point's `x` and `y` are counted in, from the top left corner.
 | `close_tab` | Closes a tab. |
 | `get_memory` | Each tab's memory, the browser's, and the container's. |
 
-**A tab holds memory**: tens of megabytes for an ordinary page, and a
-few hundred for one that shows a remote desktop. The image has 1.25
-GiB. `get_memory` states what each tab holds and what is free in the
+**A tab holds memory**: some tens of megabytes for an ordinary page,
+and about a hundred for one that shows a remote desktop. The browser
+itself holds about three hundred while any tab is open. The image has
+1.25 GiB. `get_memory` states what each tab holds and what is free in the
 container, so that an agent can tell whether another tab would fit,
 or which to close. A template's `extra_memory` adds to it.
 
