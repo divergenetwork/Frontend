@@ -743,8 +743,28 @@ mod tests {
         assert_eq!(tab.at().await.1, "/frontend/act");
         assert!(navigate(tab, None, Some("forward")).await.expect_err("nowhere").contains("there is no page to go forward to"));
         navigate(tab, None, Some("reload")).await.expect("loaded again");
-        // A link, clicked, is the page's own way to another.
+        // A page opens no window of its own: a tab is one page.
         let read = snapshot(tab).await.expect("a snapshot");
+        click(tab, &reference(&read, "- link \"Elsewhere\""), false).await.expect("a link to a new window");
+        click(tab, &reference(&read, "- button \"Window\""), false).await.expect("a click that opens a window");
+        until(|| said("[window "), "the page asked for a window").await;
+        // Rule 9 of the tabs: each is closed as it appears, and the tab is said to have tried, once.
+        until(|| async { tab.windows.load(std::sync::atomic::Ordering::SeqCst) == 2 }, "both windows were seen").await;
+        until(
+            || async {
+                let pages = tab.control.told(None, "Target.getTargets", json!({})).await.expect("the targets");
+                pages["targetInfos"].as_array().expect("a list").iter().filter(|target| target["type"] == json!("page")).count() == 2
+            },
+            "the windows were closed: the tab's page is left, and the browser's own",
+        )
+        .await;
+        let tried = serde_json::to_value(looked(tab, Then::None).await).expect("JSON");
+        assert!(tried[0]["text"].as_str().expect("text").contains("tried to open another window") && tried[1]["text"].as_str().expect("text").starts_with("tab t1"), "{tried}");
+        assert_eq!(serde_json::to_value(looked(tab, Then::None).await).expect("JSON").as_array().map(Vec::len), Some(1));
+        let pages = tab.control.told(None, "Target.getTargets", json!({})).await.expect("the targets");
+        assert_eq!(pages["targetInfos"].as_array().expect("a list").iter().filter(|target| target["type"] == json!("page") && target["url"].as_str().is_some_and(|address| address.starts_with(&tab.proxy.origin()))).count(), 1, "{pages}");
+        assert_eq!(tab.at().await.1, "/frontend/act");
+        // A link, clicked, is the page's own way to another.
         click(tab, &reference(&read, "- link \"Home\""), false).await.expect("a link");
         until(|| async { tab.at().await.1 == "/frontend/" }, "the link was followed").await;
         assert!(serde_json::to_value(looked(tab, Then::Snapshot).await).expect("JSON")[0]["text"].as_str().expect("text").contains("- heading \"hello\""));

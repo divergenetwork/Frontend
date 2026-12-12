@@ -359,14 +359,21 @@ pub enum Then {
 /// The page, looked at as `then` says. A page that asks a question is
 /// said to: rule 8.
 pub async fn looked(tab: &Tab, then: Then) -> Vec<ContentBlock> {
+    // What the page tried that a tab does not do, said once.
+    let mut looked = match tab.windows.swap(0, std::sync::atomic::Ordering::SeqCst) {
+        0 => Vec::new(),
+        _ => vec![ContentBlock::text("the page tried to open another window, by a link or by itself: a tab is one page, so none was opened, and the tab is where it was".to_string())],
+    };
     if let Some(dialog) = tab.asks() {
-        return vec![ContentBlock::text(format!("{}\nthe page opened a dialog, and does nothing else until it is answered: {}. `handle_dialog` answers it", heading(tab).await, dialog.said()))];
+        looked.push(ContentBlock::text(format!("{}\nthe page opened a dialog, and does nothing else until it is answered: {}. `handle_dialog` answers it", heading(tab).await, dialog.said())));
+        return looked;
     }
-    match then {
+    looked.extend(match then {
         Then::Snapshot => vec![ContentBlock::text(snapshot(tab).await.unwrap_or_else(|why| format!("the page could not be read: {why}")))],
         Then::Screenshot => screenshot(tab, None).await.unwrap_or_else(|why| vec![ContentBlock::text(format!("the page could not be shown: {why}"))]),
         Then::None => vec![ContentBlock::text(heading(tab).await)],
-    }
+    });
+    looked
 }
 
 #[cfg(test)]

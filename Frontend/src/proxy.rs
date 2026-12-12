@@ -378,7 +378,7 @@ pub mod tests {
 <select id="color" aria-label="Color"><option>Red</option><option disabled>Grey</option><option>Green</option><option value="b">Blue sky</option></select>
 <label><input type="checkbox" id="agree"> Agree</label>
 <button id="save">Save</button> <button id="ask">Ask</button> <button id="later">Later</button> <button id="clear">Clear</button>
-<a href="/frontend/">Home</a>
+<a href="/frontend/">Home</a> <a href="/frontend/" target="_blank">Elsewhere</a> <button id="window">Window</button>
 <p id="out"></p>
 <div id="pad" tabindex="0" style="position:absolute;left:0;top:400px;width:1280px;height:400px;background:#ccd"></div>
 <script>
@@ -391,6 +391,7 @@ at('save').ondblclick = () => say('twice');
 at('ask').onclick = () => { say('confirm ' + confirm('Sure?')); say('prompt ' + prompt('Who?', 'nobody')); };
 at('later').onclick = () => setTimeout(() => say('arrived'), 900);
 at('clear').onclick = () => { at('out').textContent = ''; };
+at('window').onclick = () => { window.open('/frontend/'); say('window asked for'); };
 at('pad').onmousedown = event => say('down ' + event.clientX + ',' + event.clientY + ' ' + event.button + ' ' + event.detail);
 at('pad').onmousemove = event => { if (event.buttons) moved++; };
 at('pad').onmouseup = event => say('up ' + event.clientX + ',' + event.clientY + ' ' + (moved > 5));

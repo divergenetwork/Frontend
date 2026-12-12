@@ -26,8 +26,12 @@
 //!    asked of the tab meanwhile says so.
 //! 8. **A browser that ends takes its tabs with it.** They are gone
 //!    from the list, and what is asked of one says so.
+//! 9. **A tab is one page.** A window its page opens, by a link or by
+//!    a script, is no tab: it is closed as it appears, and the tab is
+//!    said to have tried.
 
-use std::sync::atomic::Ordering;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -102,6 +106,9 @@ pub struct Tab {
     /// The references its snapshots give: see
     /// [`snapshot`](crate::snapshot).
     pub references: Mutex<References>,
+    /// How many windows its page tried to open that have not been
+    /// said yet: rule 9.
+    pub windows: Arc<AtomicUsize>,
 }
 
 impl Tab {
@@ -160,15 +167,30 @@ struct Open {
     hold: Option<Hold>,
 }
 
+/// The page that is a tab's own, by the browser context that is the
+/// tab's: its target, and the count of what else its page tried to
+/// open. Rule 9.
+type Pages = Mutex<HashMap<String, (String, Arc<AtomicUsize>)>>;
+
 /// The tabs.
 #[derive(Default)]
 pub struct Tabs {
     open: tokio::sync::Mutex<Open>,
+    /// Kept apart from `open`, so that a window is closed while a tab
+    /// is still being opened.
+    pages: Pages,
+}
+
+/// Forget a tab's context, in the browser and here.
+async fn disposed(pages: &Pages, control: &Control, context: &str) {
+    pages.lock().unwrap_or_else(PoisonError::into_inner).remove(context);
+    let _ = control.told(None, "Target.disposeBrowserContext", json!({ "browserContextId": context })).await;
 }
 
 /// Forget the browser and its tabs: rule 8, and what closing the last
 /// tab comes to.
-async fn emptied(open: &mut Open) {
+async fn emptied(open: &mut Open, pages: &Pages) {
+    pages.lock().unwrap_or_else(PoisonError::into_inner).clear();
     for tab in open.tabs.drain(..) {
         tab.proxy.stopped();
     }
@@ -190,6 +212,25 @@ fn listening(state: Shared, control: Arc<Control>) {
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             };
+            // Rule 9: a page in a tab's context that is not the tab's own.
+            if event.method == "Target.targetCreated" {
+                let info = &event.params["targetInfo"];
+                if let (Some("page"), Some(context), Some(target)) = (info["type"].as_str(), info["browserContextId"].as_str(), info["targetId"].as_str()) {
+                    let other = {
+                        let pages = state.tabs.pages.lock().unwrap_or_else(PoisonError::into_inner);
+                        pages.get(context).filter(|(own, _)| own != target).map(|(_, tried)| Arc::clone(tried))
+                    };
+                    if let Some(tried) = other {
+                        tried.fetch_add(1, Ordering::SeqCst);
+                        let (control, target) = (Arc::clone(&control), target.to_string());
+                        // Closed apart, so that nothing the browser says meanwhile is missed.
+                        tokio::spawn(async move {
+                            let _ = control.told(None, "Target.closeTarget", json!({ "targetId": target })).await;
+                        });
+                    }
+                }
+                continue;
+            }
             let asked = match event.method.as_str() {
                 "Page.javascriptDialogOpening" => Some(Some(Dialog {
                     kind: event.params.get("type").and_then(Value::as_str).unwrap_or("alert").to_string(),
@@ -213,7 +254,7 @@ fn listening(state: Shared, control: Arc<Control>) {
         // Rule 8: unless another browser has taken this one's place.
         let mut open = state.tabs.open.lock().await;
         if open.browser.as_ref().is_some_and(|browser| Arc::ptr_eq(&browser.control, &control)) {
-            emptied(&mut open).await;
+            emptied(&mut open, &state.tabs.pages).await;
         }
     });
 }
@@ -235,7 +276,7 @@ impl Tabs {
         let mut open = self.open.lock().await;
         // Rule 8.
         if open.browser.as_ref().is_some_and(|browser| browser.control.ended()) {
-            emptied(&mut open).await;
+            emptied(&mut open, &self.pages).await;
         }
         // Rule 1.
         if let Some(tab) = open.tabs.iter().find(|tab| tab.tool == tool) {
@@ -246,18 +287,27 @@ impl Tabs {
         if open.browser.is_none() {
             let browser = Browser::started().await?;
             listening(Arc::clone(state), Arc::clone(&browser.control));
+            // Rule 9: the browser says of each page that appears.
+            let said = browser.control.told(None, "Target.setDiscoverTargets", json!({ "discover": true })).await;
             open.browser = Some(browser);
+            if let Err(why) = said {
+                emptied(&mut open, &self.pages).await;
+                return Err(why);
+            }
         }
         let Some(control) = open.browser.as_ref().map(|browser| Arc::clone(&browser.control)) else { return Err("the browser did not start".to_string()) };
         // Rule 2.
         let proxy = Proxy::started(Arc::clone(state), tool.clone()).await?;
         let before = memory::renderers(&control).await;
+        let windows = Arc::new(AtomicUsize::new(0));
         let made = async {
             let context = control.told(None, "Target.createBrowserContext", json!({ "proxyServer": format!("http://127.0.0.1:{}", proxy.port), "proxyBypassList": "<-loopback>" })).await?;
             let context = context.get("browserContextId").and_then(Value::as_str).ok_or("the browser gave the tab no context")?.to_string();
             let page = async {
                 let target = control.told(None, "Target.createTarget", json!({ "url": "about:blank", "browserContextId": context, "width": SIZE.0, "height": SIZE.1 })).await?;
                 let target = target.get("targetId").and_then(Value::as_str).ok_or("the browser gave the tab no page")?.to_string();
+                // Rule 9: from here on, this is the one page of its context.
+                self.pages.lock().unwrap_or_else(PoisonError::into_inner).insert(context.clone(), (target.clone(), Arc::clone(&windows)));
                 let session = control.told(None, "Target.attachToTarget", json!({ "targetId": target, "flatten": true })).await?;
                 let session = session.get("sessionId").and_then(Value::as_str).ok_or("the browser gave the tab no session")?.to_string();
                 control.told(Some(&session), "Page.enable", json!({})).await?;
@@ -266,6 +316,9 @@ impl Tabs {
                 // clipboard, as a page a person looks at may once they
                 // allow it. One that could not be allowed still loads.
                 let _ = control.told(None, "Browser.grantPermissions", json!({ "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"], "origin": proxy.origin(), "browserContextId": context })).await;
+                // A page saves no file: there is no one to have it, and
+                // the container's disk is small.
+                let _ = control.told(None, "Browser.setDownloadBehavior", json!({ "behavior": "deny", "browserContextId": context })).await;
                 let mut events = control.events();
                 let gone = control.told(Some(&session), "Page.navigate", json!({ "url": format!("{}/frontend/", proxy.origin()) })).await?;
                 if let Some(why) = gone.get("errorText").and_then(Value::as_str).filter(|why| !why.is_empty()) {
@@ -286,7 +339,7 @@ impl Tabs {
             match page.await {
                 Ok((target, session)) => Ok((context, target, session)),
                 Err(why) => {
-                    let _ = control.told(None, "Target.disposeBrowserContext", json!({ "browserContextId": context })).await;
+                    disposed(&self.pages, &control, &context).await;
                     Err(why)
                 }
             }
@@ -295,7 +348,7 @@ impl Tabs {
         // Rule 6.
         let made = match (made, proxy.refused()) {
             (Ok((context, _, _)), Some(refused)) => {
-                let _ = control.told(None, "Target.disposeBrowserContext", json!({ "browserContextId": context })).await;
+                disposed(&self.pages, &control, &context).await;
                 Err(format!("that frontend could not be opened: {refused}"))
             }
             (made, _) => made,
@@ -305,7 +358,7 @@ impl Tabs {
             Err(why) => {
                 proxy.stopped();
                 if open.tabs.is_empty() {
-                    emptied(&mut open).await;
+                    emptied(&mut open, &self.pages).await;
                 }
                 return Err(why);
             }
@@ -319,7 +372,7 @@ impl Tabs {
         };
         open.ever += 1;
         let now = Utc::now();
-        let tab = Arc::new(Tab { id: format!("t{}", open.ever), tool, proxy, control, context, target, session, process, opened: now, used: Mutex::new(now), dialog: Mutex::new(None), references: Mutex::new(References::default()) });
+        let tab = Arc::new(Tab { id: format!("t{}", open.ever), tool, proxy, control, context, target, session, process, opened: now, used: Mutex::new(now), dialog: Mutex::new(None), references: Mutex::new(References::default()), windows });
         open.tabs.push(Arc::clone(&tab));
         // Rule 5.
         if open.hold.is_none() {
@@ -332,7 +385,7 @@ impl Tabs {
     pub async fn tab(&self, id: &str) -> Result<Arc<Tab>, String> {
         let mut open = self.open.lock().await;
         if open.browser.as_ref().is_some_and(|browser| browser.control.ended()) {
-            emptied(&mut open).await;
+            emptied(&mut open, &self.pages).await;
             return Err(format!("there is no tab `{id}`: the browser ended, and its tabs with it. `open_frontend` opens one again"));
         }
         let Some(tab) = open.tabs.iter().find(|tab| tab.id == id) else { return Err(none(&open, id)) };
@@ -351,11 +404,11 @@ impl Tabs {
         let Some(place) = open.tabs.iter().position(|tab| tab.id == id) else { return Err(none(&open, id)) };
         let tab = open.tabs.remove(place);
         let _ = tab.control.told(None, "Target.closeTarget", json!({ "targetId": tab.target })).await;
-        let _ = tab.control.told(None, "Target.disposeBrowserContext", json!({ "browserContextId": tab.context })).await;
+        disposed(&self.pages, &tab.control, &tab.context).await;
         tab.proxy.stopped();
         let left = open.tabs.len();
         if left == 0 {
-            emptied(&mut open).await;
+            emptied(&mut open, &self.pages).await;
         }
         Ok(json!({ "closed": tab.id, "link": tab.tool.link(), "tabs_left": left }))
     }
@@ -365,7 +418,7 @@ impl Tabs {
         let tabs: Vec<Arc<Tab>> = {
             let mut open = self.open.lock().await;
             if open.browser.as_ref().is_some_and(|browser| browser.control.ended()) {
-                emptied(&mut open).await;
+                emptied(&mut open, &self.pages).await;
             }
             open.tabs.clone()
         };
