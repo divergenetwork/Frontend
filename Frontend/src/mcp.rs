@@ -3,37 +3,161 @@
 //! To add a tool: a parameters type, an entry in [`NAMES`] and in
 //! [`all`], and an arm in [`answer`].
 
+use std::sync::Arc;
+
 use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool};
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
-use serde_json::Value;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 
 use crate::NAME;
+use crate::page::{self, Asked};
 use crate::state::Shared;
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 0] = [];
+pub const NAMES: [&str; 5] = ["list_frontends", "open_frontend", "list_tabs", "close_tab", "get_memory"];
+
+/// What a tool takes that takes nothing.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Nothing {}
+
+/// What `list_frontends` takes.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Listing {
+    /// List only what is after this one, by its `link`: the last of
+    /// one answer, to have the next page.
+    #[serde(default)]
+    pub after: Option<String>,
+    /// List only what is before this one, by its `link`. Alone, it
+    /// asks for the page that ends just before it.
+    #[serde(default)]
+    pub before: Option<String>,
+    /// How many to answer at most. Absent, 50.
+    #[serde(default)]
+    pub count: Option<u64>,
+}
+
+/// What `open_frontend` takes.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Open {
+    /// The frontend's Diverge link, as `list_frontends` states one and
+    /// as a request carries one:
+    /// `diverge://dependency-tools/<template>/<agent
+    /// template>/<agent index>/frontend`,
+    /// `diverge://dependency-tools/<template>/frontend`, or
+    /// `diverge://standalone-tools/<template>/<index>/frontend`.
+    pub link: String,
+}
+
+/// What a tool takes that is asked of one tab.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OfTab {
+    /// The tab, as `open_frontend` answered it and `list_tabs` states
+    /// it: `t1`, `t2`, and so on.
+    pub tab: String,
+}
+
+/// A tool: its name, what it does, and what it takes.
+fn tool<P: JsonSchema>(name: &'static str, description: &str) -> Tool {
+    let schema = serde_json::to_value(schemars::schema_for!(P)).ok().and_then(|value| value.as_object().cloned()).unwrap_or_default();
+    Tool::new(name, description.to_string(), Arc::new(schema))
+}
+
+/// What a call was given, as what its tool takes.
+fn parameters<P: DeserializeOwned>(arguments: JsonObject) -> Result<P, String> {
+    serde_json::from_value(Value::Object(arguments)).map_err(|error| format!("the parameters are not what this tool takes: {error}"))
+}
 
 /// Every tool, as `tools/list` states them.
 ///
 /// A description is what an agent reads to decide whether to call the
 /// tool and how: say what it does, what it answers and what it keeps.
 pub fn all() -> Vec<Tool> {
-    Vec::new()
+    vec![
+        tool::<Listing>(
+            "list_frontends",
+            "The tools whose frontends this agent may open, as `frontends`: each with its `link`, which `open_frontend` takes, the `tool` it names, a `name` and an `image` where the daemon states one, whether it is `deployed` now, and the `tab` open on it, where there is one. A frontend is a tool's own website, made for a person: this tool is how an agent uses one. Whether a tool has a frontend is not known until it is opened. `after` and `before` are a `link`. Answers `more_before` and `more_after`.",
+        ),
+        tool::<Open>(
+            "open_frontend",
+            "Open a tab on a tool's frontend, by the frontend's `link`, or answer the tab already open on it: one frontend has one tab. Answers the `tab`, which every other tool here takes, the `link` and `tool` it is connected to, its page's `title` and `path`, and `opened_now`, whether this call opened it. Opening starts the tool behind it where it is stopped. A tab stays open, and may keep that tool running, until `close_tab` closes it: nothing closes it for you. Refused, with why, where the tool is not found, is not this agent's to open, or has no frontend.",
+        ),
+        tool::<Nothing>(
+            "list_tabs",
+            "The open tabs, in the order they were opened, as `tabs`: each with its `tab`, the `link` and `tool` it is connected to, its page's `title` and `path`, when it was `opened` and `last_used`, `holds_connection`, whether its page keeps a connection open, which keeps the tool behind it running, and the `dialog` its page has open, where it asks a question. It takes nothing.",
+        ),
+        tool::<OfTab>("close_tab", "Close a `tab`. What its page held open is let go, so the tool behind it may stop, and what the page had kept is gone. Answers the tab `closed`, its `link`, and `tabs_left`. With the last tab closed the browser stops, and holds no memory."),
+        tool::<Nothing>(
+            "get_memory",
+            "What memory is in use, in bytes: for each tab its `memory`, for the `browser` what all its processes hold together, and for the `container` what is `used`, the `most_used` it has been, its `limit`, and what is `free`. A tab on a page that shows a remote desktop holds a few hundred megabytes. Use it to tell whether another tab would fit, or which to close. A number that could not be read is null. It takes nothing.",
+        ),
+    ]
 }
 
 /// What a tool answers: a value, or content, which may hold an image.
-#[expect(dead_code, reason = "no tool answers anything yet")]
 pub enum Answered {
     /// A value, sent as structured content.
     Value(Value),
     /// Content, as it is.
+    #[expect(dead_code, reason = "no tool answers an image yet")]
     Content(Vec<ContentBlock>),
 }
 
+/// `list_frontends`.
+async fn frontends(state: &Shared, asked: Asked<'_>) -> Result<Value, String> {
+    let mut all = state.doors.listed(&state.client).await?;
+    all.sort_by_key(|listed| listed.tool.link());
+    // A frontend is named, as a place in the list, by its link.
+    let (page, more_before, more_after) = page::cut(all, asked, |sorted, cursor| Ok((sorted.partition_point(|listed| listed.tool.link().as_str() < cursor), sorted.partition_point(|listed| listed.tool.link().as_str() <= cursor))))?;
+    let mut items = Vec::with_capacity(page.len());
+    for listed in page {
+        let mut item = json!({ "link": listed.tool.link(), "tool": listed.tool.said(), "deployed": listed.deployed });
+        if let Some(name) = listed.name {
+            item["name"] = json!(name);
+        }
+        if let Some(image) = listed.image {
+            item["image"] = json!(image);
+        }
+        if let Some(tab) = state.tabs.on(&listed.tool).await {
+            item["tab"] = json!(tab);
+        }
+        items.push(item);
+    }
+    Ok(page::answered("frontends", items, more_before, more_after))
+}
+
 /// One call, answered or refused with why.
-async fn answer(_state: &Shared, name: &str, _arguments: JsonObject) -> Result<Answered, String> {
-    Err(format!("there is no tool named {name}"))
+async fn answer(state: &Shared, name: &str, arguments: JsonObject) -> Result<Answered, String> {
+    match name {
+        "list_frontends" => {
+            let Listing { after, before, count } = parameters(arguments)?;
+            frontends(state, Asked { after: after.as_deref(), before: before.as_deref(), count }).await.map(Answered::Value)
+        }
+        "open_frontend" => {
+            let Open { link } = parameters(arguments)?;
+            let (tab, opened_now) = state.tabs.opened(state, &link).await?;
+            let mut said = tab.said().await;
+            said["opened_now"] = json!(opened_now);
+            Ok(Answered::Value(said))
+        }
+        "list_tabs" => {
+            parameters::<Nothing>(arguments)?;
+            Ok(Answered::Value(json!({ "tabs": state.tabs.listed().await })))
+        }
+        "close_tab" => state.tabs.closed(&parameters::<OfTab>(arguments)?.tab).await.map(Answered::Value),
+        "get_memory" => {
+            parameters::<Nothing>(arguments)?;
+            Ok(Answered::Value(state.tabs.memory().await))
+        }
+        _ => Err(format!("there is no tool named {name}")),
+    }
 }
 
 /// One call, as its result: what the tool answered, or its error.

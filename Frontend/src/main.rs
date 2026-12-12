@@ -19,18 +19,18 @@
 //! starts, and a program that is not listening then has failed to
 //! start. So the program listens before anything else.
 
-// What the tabs to come are made of is written and tested before
-// them: until they are, the program itself uses none of it.
-#![cfg_attr(not(test), expect(dead_code, reason = "the tabs that use the door and the proxy come next"))]
-
 mod arguments;
+mod browser;
 mod daemon;
 mod door;
 mod link;
 mod mcp;
+mod memory;
+mod page;
 mod proxy;
 mod register;
 mod state;
+mod tabs;
 
 use std::io::Write as _;
 use std::sync::Arc;

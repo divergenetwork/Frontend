@@ -22,6 +22,13 @@
 //! 5. **By hand, a door is an address.** Where the environment names
 //!    one for a tool, the request goes straight there, with no daemon:
 //!    for a tool run beside this one to be tried, and for the tests.
+//! 6. **The daemon lists the tools this one may open**: those its
+//!    grants reach, of both kinds. Whether one has a frontend is not
+//!    in a list, and is found when it is opened.
+//! 7. **A tool with tabs is held up.** A lazy tool is stopped when it
+//!    is idle, and a tab on a page that keeps no connection open
+//!    would let it be. So while there is a tab, one scope is kept open
+//!    on the daemon connection, which the daemon counts as a hold.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -202,6 +209,109 @@ impl Doors {
             Err(error) => Frame::Error(format!("the daemon's answer was lost: {error}")),
         });
         Ok((Box::pin(answers), Writer::Standalone(way)))
+    }
+}
+
+/// A tool the daemon lists to this one: rule 6.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    /// The tool.
+    pub tool: Tool,
+    /// A name to know it by, where there is one: a standalone tool's
+    /// own, or the name of the agent a dependency tool is of.
+    pub name: Option<String>,
+    /// Where its image is published, where that is said.
+    pub image: Option<String>,
+    /// Whether its container runs now.
+    pub deployed: bool,
+}
+
+/// What keeps this tool's container up while it has tabs: a scope
+/// open on its daemon connection, which is let go by letting go of
+/// this. Rule 7.
+pub struct Hold(#[expect(dead_code, reason = "held for what letting go of it does")] Box<dyn std::any::Any + Send>);
+
+impl Doors {
+    /// The tools whose frontends this tool may open, as the daemon
+    /// lists them to it: rule 6. By hand, they are the doors named.
+    pub async fn listed(&self, client: &Client) -> Result<Vec<Listed>, String> {
+        if self.handed() {
+            return Ok(self.hand.keys().filter_map(|link| Tool::read(link).ok()).map(|tool| Listed { tool, name: None, image: None, deployed: true }).collect());
+        }
+        let mut listed = Vec::new();
+        {
+            use dependency_tools::list::client::{execute, request};
+            use dependency_tools::list::server::response::Frame as Said;
+            use diverge_sdk::daemon::key;
+            let request = request::Frame::default();
+            let (mut answers, _cancel) = self
+                .daemon
+                .open(client, "the list of dependency tools", |handle| {
+                    let request = request.clone();
+                    async move { execute::execute(&handle, &request).await }
+                })
+                .await?;
+            loop {
+                match answers.next().await {
+                    Some(Ok(Said::Added(found))) => {
+                        let (agent, name) = match found.owner {
+                            key::Owner::Agent(agent) => (Some((agent.template, agent.index)), agent.name),
+                            key::Owner::Template => (None, None),
+                        };
+                        listed.push(Listed { tool: Tool::Dependency { template: found.id, agent }, name, image: found.template.image.references.first().map(|reference| reference.name.clone()), deployed: found.deployed });
+                    }
+                    Some(Ok(Said::Listed | Said::Forbidden)) => break,
+                    Some(Ok(Said::Error(error))) => return Err(format!("the daemon could not list the dependency tools: {}", error.0)),
+                    Some(Ok(_)) => {}
+                    Some(Err(error)) => return Err(format!("the daemon did not finish listing the dependency tools: {error}")),
+                    None => return Err("the daemon ended its list of dependency tools before it was whole".to_string()),
+                }
+            }
+        }
+        {
+            use standalone_tools::list::client::{execute, request};
+            use standalone_tools::list::server::response::Frame as Said;
+            let request = request::Frame::default();
+            let (mut answers, _cancel) = self
+                .daemon
+                .open(client, "the list of standalone tools", |handle| {
+                    let request = request.clone();
+                    async move { execute::execute(&handle, &request).await }
+                })
+                .await?;
+            loop {
+                match answers.next().await {
+                    Some(Ok(Said::Added(found))) => listed.push(Listed { tool: Tool::Standalone { template: found.template, index: found.index }, name: found.name, image: None, deployed: found.deployed }),
+                    Some(Ok(Said::Listed | Said::Forbidden)) => break,
+                    Some(Ok(Said::Error(error))) => return Err(format!("the daemon could not list the standalone tools: {}", error.0)),
+                    Some(Ok(_)) => {}
+                    Some(Err(error)) => return Err(format!("the daemon did not finish listing the standalone tools: {error}")),
+                    None => return Err("the daemon ended its list of standalone tools before it was whole".to_string()),
+                }
+            }
+        }
+        Ok(listed)
+    }
+
+    /// Hold this tool's container up: rule 7. Nothing where it is run
+    /// by hand, or where the daemon would not open the scope: a tab
+    /// that keeps a connection open holds it all the same.
+    pub async fn held(&self, client: &Client) -> Option<Hold> {
+        if self.handed() {
+            return None;
+        }
+        use standalone_tools::list::client::{execute, request};
+        // A list of nothing, never finished: the least a scope can be.
+        let request = request::Frame { count: Some(0), ..request::Frame::default() };
+        let opened = self
+            .daemon
+            .open(client, "the hold", |handle| {
+                let request = request.clone();
+                async move { execute::execute(&handle, &request).await }
+            })
+            .await
+            .ok()?;
+        Some(Hold(Box::new(opened)))
     }
 }
 

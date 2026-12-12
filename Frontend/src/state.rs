@@ -6,6 +6,7 @@ use diverge_sdk::container_proxy::inside::Client;
 use diverge_sdk::daemon::key;
 
 use crate::door::Doors;
+use crate::tabs::Tabs;
 
 /// What a registration gave the tool, once and for all.
 #[derive(Debug, Clone, PartialEq)]
@@ -22,16 +23,10 @@ pub struct State {
     pub client: Client,
     /// The doors to other tools' frontends.
     pub doors: Doors,
+    /// The tabs, and the browser they are in.
+    pub tabs: Tabs,
     /// What its registration gave it, once it is registered.
     pub own: OnceLock<Own>,
-}
-
-impl State {
-    /// What its registration gave it. Before its registration, none.
-    #[expect(dead_code, reason = "no tool reads it yet")]
-    pub fn own(&self) -> Result<&Own, String> {
-        self.own.get().ok_or_else(|| "this Frontend is not registered yet".to_string())
-    }
 }
 
 /// The state, shared.

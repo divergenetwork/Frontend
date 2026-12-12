@@ -21,7 +21,9 @@ rmcp = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "macros", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "time"] }
+chrono = { workspace = true }
+tokio-tungstenite = { workspace = true }
 bytes = { workspace = true }
 futures-util = { workspace = true }
 http-body-util = { workspace = true }
@@ -31,4 +33,3 @@ hyper-util = { workspace = true }
 [dev-dependencies]
 axum = { workspace = true, features = ["ws"] }
 reqwest = { workspace = true }
-tokio-tungstenite = { workspace = true }

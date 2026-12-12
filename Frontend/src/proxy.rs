@@ -29,8 +29,8 @@
 
 use std::convert::Infallible;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use bytes::Bytes;
 use diverge_sdk::shared::containers::frontend::request::Head;
@@ -68,6 +68,8 @@ struct Served {
     address: String,
     /// How many WebSockets it carries now: rule 5.
     open: Arc<AtomicUsize>,
+    /// What the door last refused, in words: rule 6.
+    refused: Arc<Mutex<Option<String>>>,
     /// Told when it is stopped: rule 7.
     stopped: watch::Receiver<bool>,
 }
@@ -78,6 +80,7 @@ pub struct Proxy {
     pub port: u16,
     /// How many WebSockets it carries now.
     pub open: Arc<AtomicUsize>,
+    refused: Arc<Mutex<Option<String>>>,
     stop: watch::Sender<bool>,
 }
 
@@ -88,7 +91,8 @@ impl Proxy {
         let port = listener.local_addr().map_err(|error| error.to_string())?.port();
         let (stop, stopped) = watch::channel(false);
         let open = Arc::new(AtomicUsize::new(0));
-        let served = Arc::new(Served { state, tool, address: format!("127.0.0.1:{port}"), open: Arc::clone(&open), stopped });
+        let refused = Arc::new(Mutex::new(None));
+        let served = Arc::new(Served { state, tool, address: format!("127.0.0.1:{port}"), open: Arc::clone(&open), refused: Arc::clone(&refused), stopped });
         tokio::spawn(async move {
             let mut ended = served.stopped.clone();
             loop {
@@ -100,12 +104,19 @@ impl Proxy {
                 tokio::spawn(connected(Arc::clone(&served), TokioIo::new(connection)));
             }
         });
-        Ok(Proxy { port, open, stop })
+        Ok(Proxy { port, open, refused, stop })
     }
 
     /// Where the tab's pages are: rule 1.
     pub fn origin(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// What the door last refused, where it refused anything: that
+    /// the tool is not found, not this tool's to open, or has no
+    /// frontend. Rule 6.
+    pub fn refused(&self) -> Option<String> {
+        self.refused.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Stop it: rule 7.
@@ -215,7 +226,10 @@ async fn carried(served: &Arc<Served>, mut request: Request<Incoming>, mut head:
     let bodied = request.headers().contains_key("content-length") || request.headers().contains_key("transfer-encoding");
     let (mut answers, writer) = match served.state.doors.open(&served.state.client, &served.tool, head).await {
         Ok(opened) => opened,
-        Err(why) => return said(StatusCode::BAD_GATEWAY, &why),
+        Err(why) => {
+            *served.refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(why.clone());
+            return said(StatusCode::BAD_GATEWAY, &why);
+        }
     };
     // What the browser is to be switched to, taken before the request
     // is given away: rule 5.
@@ -248,13 +262,17 @@ async fn carried(served: &Arc<Served>, mut request: Request<Incoming>, mut head:
         });
     }
     // Rule 6.
+    let refusal = |status: StatusCode, why: &str| {
+        *served.refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(why.to_string());
+        said(status, why)
+    };
     let (status, headers) = match answers.next().await {
         Some(Frame::Head { status, headers }) => (status, headers),
-        Some(Frame::NotFound) => return said(StatusCode::NOT_FOUND, "the tool was not found"),
-        Some(Frame::Forbidden) => return said(StatusCode::FORBIDDEN, "this Frontend may not open that tool's frontend: its template's reach does not cover it"),
-        Some(Frame::NoFrontend) => return said(StatusCode::NOT_FOUND, "the tool's image declares no frontend"),
-        Some(Frame::Error(why)) => return said(StatusCode::BAD_GATEWAY, &why),
-        Some(Frame::Body(_)) | None => return said(StatusCode::BAD_GATEWAY, "the tool's frontend did not answer"),
+        Some(Frame::NotFound) => return refusal(StatusCode::NOT_FOUND, "the tool was not found"),
+        Some(Frame::Forbidden) => return refusal(StatusCode::FORBIDDEN, "this Frontend may not open that tool's frontend: its template's reach does not cover it"),
+        Some(Frame::NoFrontend) => return refusal(StatusCode::NOT_FOUND, "the tool's image declares no frontend"),
+        Some(Frame::Error(why)) => return refusal(StatusCode::BAD_GATEWAY, &format!("the tool's frontend could not be reached: {why}")),
+        Some(Frame::Body(_)) | None => return refusal(StatusCode::BAD_GATEWAY, "the tool's frontend did not answer"),
     };
     let switched = upgrade && status == 101;
     let mut answer = Response::new(BodyExt::boxed_unsync(http_body_util::Empty::new().map_err(|never: Infallible| match never {})));
@@ -473,6 +491,7 @@ pub mod tests {
         let other = Proxy::started(state, named()).await.expect("a proxy");
         let missing = super::tests::browser(&other).get(format!("{}/frontend/", other.origin())).send().await.expect("answered");
         assert_eq!((missing.status().as_u16(), missing.text().await.expect("why")), (404, "the tool was not found".to_string()));
+        assert_eq!((other.refused().as_deref(), proxy.refused()), (Some("the tool was not found"), None));
     }
 
     #[tokio::test]
