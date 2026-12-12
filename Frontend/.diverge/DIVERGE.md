@@ -204,7 +204,8 @@
   "memory": 1342177280,
   "disk": 1073741824,
   "mode": "lazy",
-  "scope": "instance"
+  "scope": "instance",
+  "frontend": true
 }
 ---
 
@@ -228,8 +229,8 @@ page that shows a remote desktop in a canvas, which is read by
 screenshot and acted on by a point.
 
 Each agent has a tool of its own. The image's `scope` is `instance`,
-and its `mode` is `lazy`: it runs while a call is in progress and
-while it has a tab open.
+and its `mode` is `lazy`: it runs while a call is in progress, while
+it has a tab open, and while a person [watches it](#watching-it).
 
 ## Adding it to your agents
 
@@ -392,6 +393,39 @@ or which to close. A template's `extra_memory` adds to it.
 
 **The browser runs while there are tabs.** It starts with the first
 and stops with the last, and holds no memory between.
+
+## Watching it
+
+The tool has a frontend of its own, for a person: it shows what the
+agent does with its tabs, as it does it.
+
+- **The tabs**, each with its page's title and path and the tool it
+  is connected to, and which the agent used last.
+- **One tab's page**, as the agent's browser shows it, again whenever
+  it changes: the one the agent used last, or the one the watcher
+  picks.
+- **The pointer**, where the agent last put it, with a mark where it
+  pressed and a line where it dragged.
+- **What the agent does**: each call of a tool as it ends, with what
+  it was done to, and why it was refused where it was.
+
+**It is for watching, and for nothing else.** Nothing done there
+reaches a page: it has no way to click, type, open or close. Which
+tab is shown is all a watcher chooses, and it changes nothing for the
+agent.
+
+- **What the agent types is said by its length**, and never as
+  itself. The page is shown as it is, so what a page shows of what
+  was typed is seen, and what a page hides is hidden.
+- **Whoever may open this tool's frontend sees what the agent sees**
+  of every frontend it opens. That is who to let open it.
+- **Watching starts nothing.** It opens no tab and starts no browser:
+  with no tab open, it says so. While it is open, it keeps the tool
+  running, as any open frontend does.
+- **Nothing is recorded.** A watcher who arrives late is shown the
+  last hundred things done, which are gone when the tool stops.
+- **The agent does not open it.** `open_frontend` refuses the tool's
+  own link.
 
 ## What it does not do
 

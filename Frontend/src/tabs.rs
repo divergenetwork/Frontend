@@ -100,7 +100,7 @@ pub struct Tab {
     /// When it was opened.
     pub opened: DateTime<Utc>,
     /// When a tool last used it.
-    used: Mutex<DateTime<Utc>>,
+    pub used: Mutex<DateTime<Utc>>,
     /// The question its page asks now, where it asks one: rule 7.
     pub dialog: Mutex<Option<Dialog>>,
     /// The references its snapshots give: see
@@ -109,6 +109,9 @@ pub struct Tab {
     /// How many windows its page tried to open that have not been
     /// said yet: rule 9.
     pub windows: Arc<AtomicUsize>,
+    /// Where the pointer was last put in its page, for whoever
+    /// watches: see [`watch`](crate::watch).
+    pub pointer: Mutex<Option<(f64, f64)>>,
 }
 
 impl Tab {
@@ -126,7 +129,16 @@ impl Tab {
     pub async fn at(&self) -> (String, String) {
         let info = self.control.told(None, "Target.getTargetInfo", json!({ "targetId": self.target })).await.unwrap_or(Value::Null);
         let title = info.pointer("/targetInfo/title").and_then(Value::as_str).unwrap_or_default().to_string();
-        let address = info.pointer("/targetInfo/url").and_then(Value::as_str).unwrap_or_default();
+        let mut address = info.pointer("/targetInfo/url").and_then(Value::as_str).unwrap_or_default().to_string();
+        // The browser says no address for a moment while a page is on
+        // its way to another: the page it last came to is where it is.
+        if address.is_empty()
+            && let Ok(Ok(history)) = tokio::time::timeout(Duration::from_secs(2), self.control.told(Some(&self.session), "Page.getNavigationHistory", json!({}))).await
+            && let Some(entry) = history.get("currentIndex").and_then(Value::as_u64).and_then(|at| usize::try_from(at).ok()).and_then(|at| history.get("entries")?.get(at))
+        {
+            address = entry.get("url").and_then(Value::as_str).unwrap_or_default().to_string();
+        }
+        let address = address.as_str();
         (title, address.strip_prefix(&self.proxy.origin()).unwrap_or(address).to_string())
     }
 
@@ -381,7 +393,7 @@ impl Tabs {
         };
         open.ever += 1;
         let now = Utc::now();
-        let tab = Arc::new(Tab { id: format!("t{}", open.ever), tool, proxy, control, context, target, session, process, opened: now, used: Mutex::new(now), dialog: Mutex::new(None), references: Mutex::new(References::default()), windows });
+        let tab = Arc::new(Tab { id: format!("t{}", open.ever), tool, proxy, control, context, target, session, process, opened: now, used: Mutex::new(now), dialog: Mutex::new(None), references: Mutex::new(References::default()), windows, pointer: Mutex::new(None) });
         open.tabs.push(Arc::clone(&tab));
         // Rule 5.
         if open.hold.is_none() {
@@ -420,6 +432,12 @@ impl Tabs {
             emptied(&mut open, &self.pages).await;
         }
         Ok(json!({ "closed": tab.id, "link": tab.tool.link(), "tabs_left": left }))
+    }
+
+    /// The open tabs, as they are, in the order they were opened. It
+    /// is no use of one: a tab is used by the agent.
+    pub async fn all(&self) -> Vec<Arc<Tab>> {
+        self.open.lock().await.tabs.clone()
     }
 
     /// The open tabs, in the order they were opened: rule 3.

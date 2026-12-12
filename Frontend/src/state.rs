@@ -7,12 +7,16 @@ use diverge_sdk::daemon::key;
 
 use crate::door::Doors;
 use crate::tabs::Tabs;
+use crate::watch::Activity;
 
 /// What a registration gave the tool, once and for all.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Own {
     /// The agent this Frontend is of: the one whose tabs these are.
     pub agent: key::Agent,
+    /// Its own dependency template, by id: what, with the agent, a
+    /// link to its own frontend names.
+    pub template: String,
 }
 
 /// The container's own: its client of the proxy beside it, and what
@@ -27,6 +31,9 @@ pub struct State {
     pub tabs: Tabs,
     /// What its registration gave it, once it is registered.
     pub own: OnceLock<Own>,
+    /// What the agent did, for whoever watches: see
+    /// [`watch`](crate::watch).
+    pub activity: Activity,
 }
 
 /// The state, shared.

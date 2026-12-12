@@ -33,6 +33,7 @@ mod register;
 mod snapshot;
 mod state;
 mod tabs;
+mod watch;
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -87,7 +88,7 @@ async fn serve() {
     sessions.session_config.init_timeout = None;
     let served = state.clone();
     let mcp = StreamableHttpService::new(move || Ok(mcp::Server(served.clone())), Arc::new(sessions), StreamableHttpServerConfig::default());
-    let app = axum::Router::new().route("/register", axum::routing::post(register::register)).nest_service("/mcp", mcp).with_state(state);
+    let app = axum::Router::new().route("/register", axum::routing::post(register::register)).nest_service("/mcp", mcp).merge(watch::routes()).with_state(state);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", diverge_sdk::container_proxy::inside::port())).await.expect("the port could not be bound");
     axum::serve(listener, app).await.expect("the server stopped unexpectedly");
 }
@@ -115,8 +116,9 @@ mod tests {
         // A browser is most of what it holds: as much as the tools
         // whose frontends it shows are given for theirs.
         assert_eq!(document["memory"], 1_342_177_280u64);
-        // It serves no frontend and no API of its own: nothing reaches
-        // other tools' frontends through it but its agent's calls.
-        assert_eq!((document.get("frontend").cloned().unwrap_or(serde_json::json!(false)), document.get("api").cloned().unwrap_or(serde_json::json!(false))), (serde_json::json!(false), serde_json::json!(false)));
+        // It has a frontend of its own, where a person watches, and
+        // no API: nothing reaches other tools' frontends through it
+        // but its agent's calls.
+        assert_eq!((document.get("frontend").cloned().unwrap_or(serde_json::json!(false)), document.get("api").cloned().unwrap_or(serde_json::json!(false))), (serde_json::json!(true), serde_json::json!(false)));
     }
 }

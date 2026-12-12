@@ -18,6 +18,7 @@ use crate::act;
 use crate::page::{self, Asked};
 use crate::snapshot::{self, Then};
 use crate::state::Shared;
+use crate::watch;
 
 /// Every tool's name, in the order they are listed.
 pub const NAMES: [&str; 19] = [
@@ -337,7 +338,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<Open>(
             "open_frontend",
-            "Open a tab on a tool's frontend, by the frontend's `link`, or answer the tab already open on it: one frontend has one tab. Answers the `tab`, which every other tool here takes, the `link` and `tool` it is connected to, its page's `title` and `path`, and `opened_now`, whether this call opened it; and then a snapshot of the page, as `take_snapshot` answers one. Opening starts the tool behind it where it is stopped. A tab stays open, and may keep that tool running, until `close_tab` closes it: nothing closes it for you. Refused, with why, where the tool is not found, is not this agent's to open, or has no frontend.",
+            "Open a tab on a tool's frontend, by the frontend's `link`, or answer the tab already open on it: one frontend has one tab. Answers the `tab`, which every other tool here takes, the `link` and `tool` it is connected to, its page's `title` and `path`, and `opened_now`, whether this call opened it; and then a snapshot of the page, as `take_snapshot` answers one. Opening starts the tool behind it where it is stopped. A tab stays open, and may keep that tool running, until `close_tab` closes it: nothing closes it for you. Refused, with why, where the tool is not found, is not this agent's to open, or has no frontend; and where the link is this tool's own, which is for a person to watch your tabs by.",
         ),
         tool::<Nothing>(
             "list_tabs",
@@ -411,6 +412,9 @@ async fn answer(state: &Shared, name: &str, arguments: JsonObject) -> Result<Ans
         }
         "open_frontend" => {
             let Open { link } = parameters(arguments)?;
+            if crate::link::Tool::read(&link).is_ok_and(|tool| watch::own(state, &tool)) {
+                return Err("that is this tool's own frontend, where a person watches what your tabs show: it is not for you to open".to_string());
+            }
             let (tab, opened_now) = state.tabs.opened(state, &link).await?;
             let mut said = tab.said().await;
             said["opened_now"] = json!(opened_now);
@@ -524,7 +528,11 @@ async fn answer(state: &Shared, name: &str, arguments: JsonObject) -> Result<Ans
 
 /// One call, as its result: what the tool answered, or its error.
 pub async fn call(state: &Shared, name: &str, arguments: JsonObject) -> CallToolResult {
-    match answer(state, name, arguments).await {
+    // Whoever watches is told of it, as it ends.
+    let watched = watch::before(state, name, &arguments).await;
+    let answered = answer(state, name, arguments).await;
+    watch::after(state, watched, answered.as_ref().err().map(String::as_str)).await;
+    match answered {
         Ok(Answered::Value(value)) => CallToolResult::structured(value),
         Ok(Answered::Content(content)) => CallToolResult::success(content),
         Err(why) => CallToolResult::error(vec![ContentBlock::text(why)]),

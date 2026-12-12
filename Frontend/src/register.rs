@@ -56,7 +56,7 @@ pub async fn register(State(state): State<Shared>, Json(request): Json<Request>)
     let agent = agent(&request).map_err(|why| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "owner", "error": why }))))?;
     let permissions = permissions(&arguments);
     // Rule 3.
-    if state.own.set(Own { agent }).is_err() {
+    if state.own.set(Own { agent, template: request.template.clone() }).is_err() {
         return Err((StatusCode::CONFLICT, Json(json!({ "kind": "registered", "error": "already registered, and it never changes" }))));
     }
     // Rule 4.

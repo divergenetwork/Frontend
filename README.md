@@ -29,6 +29,7 @@ tools does.
 | [`snapshot.rs`](Frontend/src/snapshot.rs) | A page as text with references, and as an image |
 | [`act.rs`](Frontend/src/act.rs) | Clicks, keys, filling, navigating, waiting, dialogs |
 | [`memory.rs`](Frontend/src/memory.rs) | The container's memory, and each tab's |
+| [`watch.rs`](Frontend/src/watch.rs) | The tool's own frontend, where a person watches: every route a `GET` |
 | [`mcp.rs`](Frontend/src/mcp.rs) | The tools |
 
 Each tab is a browser context of its own with a proxy of its own, on

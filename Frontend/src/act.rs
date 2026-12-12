@@ -90,6 +90,12 @@ async fn element(tab: &Tab, reference: &str) -> Result<(i64, f64, f64), String> 
     Ok((element, (at(0) + at(2) + at(4) + at(6)) / 4.0, (at(1) + at(3) + at(5) + at(7)) / 4.0))
 }
 
+/// The pointer, put at a point of a tab's page: what whoever watches
+/// is shown.
+fn put(tab: &Tab, x: f64, y: f64) {
+    *tab.pointer.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((x, y));
+}
+
 /// A point of the page, or why it is none: rule 3.
 fn point(x: f64, y: f64) -> Result<(f64, f64), String> {
     if x.is_finite() && y.is_finite() && x >= 0.0 && y >= 0.0 && x < f64::from(SIZE.0) && y < f64::from(SIZE.1) {
@@ -111,6 +117,7 @@ fn button(named: Option<&str>) -> Result<(&'static str, u64), String> {
 /// Click a point, `count` times as one click: rule 1. Whether it was
 /// done to its end, or a dialog stopped it: rule 7.
 async fn clicked(tab: &Tab, x: f64, y: f64, button: (&str, u64), count: u64) -> Result<bool, String> {
+    put(tab, x, y);
     if told(tab, "Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y })).await?.is_none() {
         return Ok(false);
     }
@@ -332,6 +339,7 @@ pub async fn click_at(tab: &Tab, x: f64, y: f64, named: Option<&str>, count: Opt
 pub async fn drag_at(tab: &Tab, from: (f64, f64), to: (f64, f64)) -> Result<(), String> {
     snapshot::blocked(tab)?;
     let ((from_x, from_y), (to_x, to_y)) = (point(from.0, from.1)?, point(to.0, to.1)?);
+    put(tab, to_x, to_y);
     let moved = |x: f64, y: f64, held: u64| json!({ "type": "mouseMoved", "x": x, "y": y, "button": if held == 0 { "none" } else { "left" }, "buttons": held });
     if told(tab, "Input.dispatchMouseEvent", moved(from_x, from_y, 0)).await?.is_none() || told(tab, "Input.dispatchMouseEvent", json!({ "type": "mousePressed", "x": from_x, "y": from_y, "button": "left", "buttons": 1, "clickCount": 1 })).await?.is_none() {
         return Ok(());
@@ -354,6 +362,7 @@ pub async fn scroll_at(tab: &Tab, x: f64, y: f64, dx: f64, dy: f64) -> Result<()
     if !(dx.is_finite() && dy.is_finite()) || (dx == 0.0 && dy == 0.0) {
         return Err("`dx` and `dy` are how far the wheel turns, in pixels, right and down, and one of them is not nothing".to_string());
     }
+    put(tab, x, y);
     if told(tab, "Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y })).await?.is_none() {
         return Ok(());
     }

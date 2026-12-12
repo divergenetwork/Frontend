@@ -66,11 +66,18 @@ pub struct References {
     known: HashMap<i64, u64>,
     /// How many were ever given.
     given: u64,
-    /// Those of the last snapshot, by reference.
-    last: HashMap<String, i64>,
+    /// Those of the last snapshot, by reference: the element, and
+    /// what it is, as its line says.
+    last: HashMap<String, (i64, String)>,
 }
 
 impl References {
+    /// What `reference` is of, as its line of the last snapshot says:
+    /// its role and its name.
+    pub fn label(&self, reference: &str) -> Option<String> {
+        self.last.get(reference).map(|(_, label)| label.clone())
+    }
+
     /// The reference of the element `node`: rule 4.
     fn of(&mut self, node: i64) -> String {
         let number = match self.known.get(&node) {
@@ -87,7 +94,7 @@ impl References {
     /// The element `reference` is, where the last snapshot had it:
     /// rule 5.
     pub fn element(&self, reference: &str) -> Result<i64, String> {
-        self.last.get(reference).copied().ok_or_else(|| match self.last.is_empty() {
+        self.last.get(reference).map(|(element, _)| *element).ok_or_else(|| match self.last.is_empty() {
             true => format!("`{reference}` is no reference of this tab's: `take_snapshot` states them"),
             false => format!("`{reference}` was not in this tab's last snapshot, so the page has changed or it never was one: `take_snapshot` states the references there are now"),
         })
@@ -122,7 +129,7 @@ struct Writing<'a> {
     boxes: &'a HashMap<i64, [i64; 4]>,
     references: &'a mut References,
     /// The references given in this writing.
-    last: HashMap<String, i64>,
+    last: HashMap<String, (i64, String)>,
     out: String,
 }
 
@@ -219,7 +226,11 @@ impl Writing<'_> {
         if let Some(element) = element.filter(|_| ACTED_ON.contains(&role) || PLACED.contains(&role)) {
             let reference = self.references.of(element);
             written.push_str(&format!(" [ref={reference}]"));
-            self.last.insert(reference, element);
+            let label = match name {
+                Some(name) => format!("{} {}", role.to_lowercase(), quoted(name)),
+                None => role.to_lowercase(),
+            };
+            self.last.insert(reference, (element, label));
             if let Some([x, y, width, height]) = self.boxes.get(&element) {
                 written.push_str(&format!(" [box={x},{y},{width},{height}]"));
             }
