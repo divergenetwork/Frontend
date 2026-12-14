@@ -528,12 +528,12 @@ pub mod tests {
             return;
         }
         let address = tool().await;
-        let (one, other) = (named(), Tool::Standalone { template: "66cc".to_string(), index: 0 });
+        let (one, other) = (named(), Tool { template: "66cc".to_string(), agent: None });
         let state = handed(&[(&one, &address)]);
         // Rules 1 to 3.
         let (tab, opened_now) = state.tabs.opened(&state, &one.link()).await.expect("opened");
         let said = tab.said().await;
-        assert_eq!((tab.id.as_str(), opened_now, said["link"].clone(), said["tool"].clone()), ("t1", true, json!("diverge://dependency-tools/77aa/9f2c/0/frontend"), json!({ "kind": "dependency_tool", "template": "77aa", "agent": { "template": "9f2c", "index": 0 } })));
+        assert_eq!((tab.id.as_str(), opened_now, said["link"].clone(), said["tool"].clone()), ("t1", true, json!("diverge://tools/77aa/9f2c/0/frontend"), json!({ "template": "77aa", "agent": { "template": "9f2c", "index": 0 } })));
         assert_eq!((said["title"].clone(), said["path"].clone(), said["holds_connection"].clone(), said.get("dialog")), (json!("Fake tool"), json!("/frontend/"), json!(false), None));
         // Opened again, it is the same tab.
         let (again, opened_now) = state.tabs.opened(&state, &format!(" {} ", one.link())).await.expect("opened");
@@ -566,7 +566,7 @@ pub mod tests {
             return;
         }
         let ((first, _, first_probed), (second, script, second_probed)) = (scripted().await, scripted().await);
-        let (one, other) = (named(), Tool::Standalone { template: "66cc".to_string(), index: 0 });
+        let (one, other) = (named(), Tool { template: "66cc".to_string(), agent: None });
         let state = handed(&[(&one, &first), (&other, &second)]);
         let (tab, _) = state.tabs.opened(&state, &one.link()).await.expect("opened");
         // The second tab's page tries the first tab's proxy, the first tool itself, the

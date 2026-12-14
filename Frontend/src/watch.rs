@@ -343,7 +343,7 @@ pub fn routes() -> Router<Shared> {
 
 /// Whether `tool` is this tool itself: rule 7.
 pub fn own(state: &Shared, tool: &Tool) -> bool {
-    state.own.get().is_some_and(|own| matches!(tool, Tool::Dependency { template, agent: Some((of, index)) } if *template == own.template && *of == own.agent.template && *index == own.agent.index))
+    state.own.get().is_some_and(|own| matches!(tool, Tool { template, agent: Some((of, index)) } if *template == own.template && *of == own.agent.template && *index == own.agent.index))
 }
 
 #[cfg(test)]
@@ -369,7 +369,7 @@ mod tests {
     #[test]
     fn what_was_done_is_said() {
         let said = |name: &str, of: Value| described(name, &arguments(of), None);
-        assert_eq!(said("open_frontend", json!({ "link": "diverge://standalone-tools/55bb/0/frontend" })), "open_frontend diverge://standalone-tools/55bb/0/frontend");
+        assert_eq!(said("open_frontend", json!({ "link": "diverge://tools/55bb/frontend" })), "open_frontend diverge://tools/55bb/frontend");
         assert_eq!(said("click", json!({ "tab": "t1", "ref": "e3", "double": true })), "click e3, twice");
         assert_eq!(said("press_key", json!({ "tab": "t1", "key": "Control+V" })), "press_key Control+V");
         assert_eq!(said("click_at", json!({ "tab": "t1", "x": 480, "y": 62.5, "button": "right", "count": 2 })), "click_at 480,62.5, right, 2 times");

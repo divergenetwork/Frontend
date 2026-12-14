@@ -485,7 +485,7 @@ mod tests {
         let (tab, _) = state.tabs.opened(&state, &named().link()).await.expect("opened");
         // Rules 1 to 3: the page as it means, each thing a line, what can be acted on with a reference.
         let read = snapshot(&tab).await.expect("a snapshot");
-        assert_eq!(read, "tab t1 · diverge://dependency-tools/77aa/9f2c/0/frontend · \"Fake tool\" · /frontend/\n- heading \"hello\" [level=1]\n- button \"Go\" [ref=e1]\n- textbox \"Name\" [ref=e2]\n");
+        assert_eq!(read, "tab t1 · diverge://tools/77aa/9f2c/0/frontend · \"Fake tool\" · /frontend/\n- heading \"hello\" [level=1]\n- button \"Go\" [ref=e1]\n- textbox \"Name\" [ref=e2]\n");
         // Rule 4: read again, each has the reference it had.
         assert_eq!(snapshot(&tab).await.expect("a snapshot"), read);
         // Rule 6: the page as an image, with what it is of said beside it.
@@ -519,7 +519,7 @@ mod tests {
         crate::act::navigate(&tab, Some("/frontend/text"), None).await.expect("sent");
         // Rule 2: a sentence written in pieces is a line, a block is its own, a field's value is said once.
         let expected = [
-            "tab t1 · diverge://dependency-tools/77aa/9f2c/0/frontend · \"Text\" · /frontend/text",
+            "tab t1 · diverge://tools/77aa/9f2c/0/frontend · \"Text\" · /frontend/text",
             "- text: Paste this, exactly, and Save.",
             "- text: One",
             "- text: Two",

@@ -23,7 +23,7 @@
 //!    one for a tool, the request goes straight there, with no daemon:
 //!    for a tool run beside this one to be tried, and for the tests.
 //! 6. **The daemon lists the tools this one may open**: those its
-//!    grants reach, of both kinds. Whether one has a frontend is not
+//!    grant reaches. Whether one has a frontend is not
 //!    in a list, and is found when it is opened.
 //! 7. **A tool with tabs is held up.** A lazy tool is stopped when it
 //!    is idle, and a tab on a page that keeps no connection open
@@ -36,7 +36,7 @@ use std::pin::Pin;
 
 use bytes::Bytes;
 use diverge_sdk::container_proxy::inside::Client;
-use diverge_sdk::daemon::endpoints::{dependency_tools, standalone_tools};
+use diverge_sdk::daemon::endpoints::tools;
 use diverge_sdk::shared::containers::frontend::request::Head;
 use futures_util::{Stream, StreamExt as _};
 use http_body_util::combinators::BoxBody;
@@ -88,10 +88,8 @@ pub enum Sent {
 
 /// The way into an open request: rules 1, 3 and 4.
 pub enum Writer {
-    /// A dependency tool's, on the daemon.
-    Dependency(dependency_tools::frontend::client::execute::Frontend),
-    /// A standalone tool's, on the daemon.
-    Standalone(standalone_tools::frontend::client::execute::Frontend),
+    /// A tool's, on the daemon.
+    Daemon(tools::frontend::client::execute::Frontend),
     /// One by hand.
     Hand(mpsc::Sender<Sent>),
 }
@@ -101,8 +99,7 @@ impl Writer {
     /// the pieces keep their order. Whether it was.
     pub async fn body(&self, bytes: &[u8]) -> bool {
         match self {
-            Writer::Dependency(way) => way.body(bytes).await.is_ok(),
-            Writer::Standalone(way) => way.body(bytes).await.is_ok(),
+            Writer::Daemon(way) => way.body(bytes).await.is_ok(),
             Writer::Hand(way) => way.send(Sent::Body(Bytes::copy_from_slice(bytes))).await.is_ok(),
         }
     }
@@ -110,8 +107,7 @@ impl Writer {
     /// End the body.
     pub async fn end(&self) {
         match self {
-            Writer::Dependency(way) => drop(way.end().await),
-            Writer::Standalone(way) => drop(way.end().await),
+            Writer::Daemon(way) => drop(way.end().await),
             Writer::Hand(way) => drop(way.send(Sent::End).await),
         }
     }
@@ -119,8 +115,7 @@ impl Writer {
     /// Let go of the request: rule 4.
     pub async fn cancel(&self) {
         match self {
-            Writer::Dependency(way) => drop(way.cancel().await),
-            Writer::Standalone(way) => drop(way.cancel().await),
+            Writer::Daemon(way) => drop(way.cancel().await),
             // Letting go of the sender is what ends one by hand.
             Writer::Hand(_) => {}
         }
@@ -166,32 +161,9 @@ impl Doors {
                 None => Ok((Box::pin(futures_util::stream::iter([Frame::NotFound])), Writer::Hand(mpsc::channel(1).0))),
             };
         }
-        if let Some(dependency) = tool.dependency() {
-            use dependency_tools::frontend::client::{execute, request};
-            use dependency_tools::frontend::server::response;
-            let request = request::Frame { dependency, head, relay: None };
-            let (answers, way) = self
-                .daemon
-                .open(client, "the tool's frontend", |handle| {
-                    let request = request.clone();
-                    async move { execute::execute(&handle, &request).await }
-                })
-                .await?;
-            let answers = answers.map(|answer| match answer {
-                Ok(response::Frame::Head(head)) => Frame::Head { status: head.status, headers: head.headers },
-                Ok(response::Frame::Body(bytes)) => Frame::Body(bytes),
-                Ok(response::Frame::NotFound) => Frame::NotFound,
-                Ok(response::Frame::Forbidden) => Frame::Forbidden,
-                Ok(response::Frame::NoFrontend) => Frame::NoFrontend,
-                Ok(response::Frame::Error(error)) => Frame::Error(error.0.to_string()),
-                Err(error) => Frame::Error(format!("the daemon's answer was lost: {error}")),
-            });
-            return Ok((Box::pin(answers), Writer::Dependency(way)));
-        }
-        let Some(tool) = tool.standalone() else { return Err("the tool is of no kind that has a frontend".to_string()) };
-        use standalone_tools::frontend::client::{execute, request};
-        use standalone_tools::frontend::server::response;
-        let request = request::Frame { tool, head, relay: None };
+        use tools::frontend::client::{execute, request};
+        use tools::frontend::server::response;
+        let request = request::Frame { tool: tool.reference(), head, relay: None };
         let (answers, way) = self
             .daemon
             .open(client, "the tool's frontend", |handle| {
@@ -208,7 +180,7 @@ impl Doors {
             Ok(response::Frame::Error(error)) => Frame::Error(error.0.to_string()),
             Err(error) => Frame::Error(format!("the daemon's answer was lost: {error}")),
         });
-        Ok((Box::pin(answers), Writer::Standalone(way)))
+        Ok((Box::pin(answers), Writer::Daemon(way)))
     }
 }
 
@@ -217,8 +189,8 @@ impl Doors {
 pub struct Listed {
     /// The tool.
     pub tool: Tool,
-    /// A name to know it by, where there is one: a standalone tool's
-    /// own, or the name of the agent a dependency tool is of.
+    /// A name to know it by, where there is one: the name of the
+    /// agent it is of.
     pub name: Option<String>,
     /// Where its image is published, where that is said.
     pub image: Option<String>,
@@ -238,56 +210,35 @@ impl Doors {
         if self.handed() {
             return Ok(self.hand.keys().filter_map(|link| Tool::read(link).ok()).map(|tool| Listed { tool, name: None, image: None, deployed: true }).collect());
         }
+        use diverge_sdk::daemon::key;
+        use tools::list::client::{execute, request};
+        use tools::list::server::response::Frame as Said;
         let mut listed = Vec::new();
-        {
-            use dependency_tools::list::client::{execute, request};
-            use dependency_tools::list::server::response::Frame as Said;
-            use diverge_sdk::daemon::key;
-            let request = request::Frame::default();
-            let (mut answers, _cancel) = self
-                .daemon
-                .open(client, "the list of dependency tools", |handle| {
-                    let request = request.clone();
-                    async move { execute::execute(&handle, &request).await }
-                })
-                .await?;
-            loop {
-                match answers.next().await {
-                    Some(Ok(Said::Added(found))) => {
-                        let (agent, name) = match found.owner {
-                            key::Owner::Agent(agent) => (Some((agent.template, agent.index)), agent.name),
-                            key::Owner::Template => (None, None),
-                        };
-                        listed.push(Listed { tool: Tool::Dependency { template: found.id, agent }, name, image: found.template.image.references.first().map(|reference| reference.name.clone()), deployed: found.deployed });
-                    }
-                    Some(Ok(Said::Listed | Said::Forbidden)) => break,
-                    Some(Ok(Said::Error(error))) => return Err(format!("the daemon could not list the dependency tools: {}", error.0)),
-                    Some(Ok(_)) => {}
-                    Some(Err(error)) => return Err(format!("the daemon did not finish listing the dependency tools: {error}")),
-                    None => return Err("the daemon ended its list of dependency tools before it was whole".to_string()),
+        let request = request::Frame::default();
+        let (mut answers, _cancel) = self
+            .daemon
+            .open(client, "the list of tools", |handle| {
+                let request = request.clone();
+                async move { execute::execute(&handle, &request).await }
+            })
+            .await?;
+        loop {
+            match answers.next().await {
+                Some(Ok(Said::Added(found))) => {
+                    let (agent, name) = match found.owner {
+                        key::Owner::Agent(agent) => (Some((agent.template, agent.index)), agent.name),
+                        key::Owner::Template => (None, None),
+                        // Another daemon's tool has no frontend here.
+                        key::Owner::Daemon(_) => continue,
+                    };
+                    let image = found.template.as_ref().and_then(|template| template.image.references.first()).map(|reference| reference.name.clone());
+                    listed.push(Listed { tool: Tool { template: found.id, agent }, name, image, deployed: found.deployed });
                 }
-            }
-        }
-        {
-            use standalone_tools::list::client::{execute, request};
-            use standalone_tools::list::server::response::Frame as Said;
-            let request = request::Frame::default();
-            let (mut answers, _cancel) = self
-                .daemon
-                .open(client, "the list of standalone tools", |handle| {
-                    let request = request.clone();
-                    async move { execute::execute(&handle, &request).await }
-                })
-                .await?;
-            loop {
-                match answers.next().await {
-                    Some(Ok(Said::Added(found))) => listed.push(Listed { tool: Tool::Standalone { template: found.template, index: found.index }, name: found.name, image: None, deployed: found.deployed }),
-                    Some(Ok(Said::Listed | Said::Forbidden)) => break,
-                    Some(Ok(Said::Error(error))) => return Err(format!("the daemon could not list the standalone tools: {}", error.0)),
-                    Some(Ok(_)) => {}
-                    Some(Err(error)) => return Err(format!("the daemon did not finish listing the standalone tools: {error}")),
-                    None => return Err("the daemon ended its list of standalone tools before it was whole".to_string()),
-                }
+                Some(Ok(Said::Listed | Said::Forbidden)) => break,
+                Some(Ok(Said::Error(error))) => return Err(format!("the daemon could not list the tools: {}", error.0)),
+                Some(Ok(_)) => {}
+                Some(Err(error)) => return Err(format!("the daemon did not finish listing the tools: {error}")),
+                None => return Err("the daemon ended its list of tools before it was whole".to_string()),
             }
         }
         Ok(listed)
@@ -300,7 +251,7 @@ impl Doors {
         if self.handed() {
             return None;
         }
-        use standalone_tools::list::client::{execute, request};
+        use tools::list::client::{execute, request};
         // A list of nothing, never finished: the least a scope can be.
         let request = request::Frame { count: Some(0), ..request::Frame::default() };
         let opened = self

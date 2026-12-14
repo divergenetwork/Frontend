@@ -444,7 +444,7 @@ at('pad').oncontextmenu = event => event.preventDefault();
 
     /// A tool of one agent, as a link names one.
     pub fn named() -> Tool {
-        Tool::Dependency { template: "77aa".to_string(), agent: Some(("9f2c".to_string(), 0)) }
+        Tool { template: "77aa".to_string(), agent: Some(("9f2c".to_string(), 0)) }
     }
 
     /// A proxy for [`named`], whose door is `address`.
@@ -532,7 +532,7 @@ at('pad').oncontextmenu = event => event.preventDefault();
         assert_eq!(browser.get(format!("{at}/diverge/theme.js")).send().await.expect("answered").text().await.expect("the theme"), THEME_JS);
         assert_eq!(browser.post(format!("{at}/diverge/theme.js")).send().await.expect("answered").status().as_u16(), 405);
         // Rule 6: a tool no door leads to is not found.
-        let state = Arc::new(State { doors: Doors::by_hand(&[(&Tool::Standalone { template: "66cc".to_string(), index: 0 }, &address)]), ..State::default() });
+        let state = Arc::new(State { doors: Doors::by_hand(&[(&Tool { template: "66cc".to_string(), agent: None }, &address)]), ..State::default() });
         let other = Proxy::started(state, named()).await.expect("a proxy");
         let missing = super::tests::browser(&other).get(format!("{}/frontend/", other.origin())).send().await.expect("answered");
         assert_eq!((missing.status().as_u16(), missing.text().await.expect("why")), (404, "the tool was not found".to_string()));

@@ -14,7 +14,7 @@ use crate::watch::Activity;
 pub struct Own {
     /// The agent this Frontend is of: the one whose tabs these are.
     pub agent: key::Agent,
-    /// Its own dependency template, by id: what, with the agent, a
+    /// Its own tool template, by id: what, with the agent, a
     /// link to its own frontend names.
     pub template: String,
 }

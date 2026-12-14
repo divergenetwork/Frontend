@@ -71,10 +71,8 @@ pub struct Listing {
 pub struct Open {
     /// The frontend's Diverge link, as `list_frontends` states one and
     /// as a request carries one:
-    /// `diverge://dependency-tools/<template>/<agent
-    /// template>/<agent index>/frontend`,
-    /// `diverge://dependency-tools/<template>/frontend`, or
-    /// `diverge://standalone-tools/<template>/<index>/frontend`.
+    /// `diverge://tools/<template>/<agent template>/<agent
+    /// index>/frontend`, or `diverge://tools/<template>/frontend`.
     pub link: String,
 }
 

@@ -8,34 +8,32 @@ use diverge_sdk::container_proxy::inside::register::request::Request;
 use diverge_sdk::container_proxy::inside::register::response::Response;
 use diverge_sdk::daemon::key;
 use diverge_sdk::shared::containers::request::Which;
-use diverge_sdk::shared::permission::{Grant, dependency_tools, standalone_tools};
+use diverge_sdk::shared::permission::{Grant, tools};
 use serde_json::{Value, json};
 
 use crate::arguments::Arguments;
 use crate::state::{Own, Shared};
 
 /// What the tool asks of the daemon, over the tools its arguments
-/// reach and no other, of each kind:
+/// reach and no other:
 ///
 /// - **`frontend`**, which is how its browser is served a tool's
 ///   frontend.
 /// - **`get` and `list`**, which is how `list_frontends` answers, and
 ///   how a tab says what it is connected to.
 fn permissions(arguments: &Arguments) -> Vec<Grant> {
-    vec![
-        Grant::DependencyTools(dependency_tools::Permission::Over { actions: vec![dependency_tools::Over::Frontend, dependency_tools::Over::Get, dependency_tools::Over::List], within: arguments.dependency_tools() }),
-        Grant::StandaloneTools(standalone_tools::Permission::Over { actions: vec![standalone_tools::Over::Frontend, standalone_tools::Over::Get, standalone_tools::Over::List], within: arguments.standalone_tools() }),
-    ]
+    vec![Grant::Tools(tools::Permission::Over { actions: vec![tools::Over::Frontend, tools::Over::Get, tools::Over::List], within: arguments.tools() })]
 }
 
-/// The agent a registration says this Frontend is of. A Frontend is an
-/// agent's dependency tool of scope `instance`, and nothing else: its
-/// tabs are one agent's, and so is what they are signed in to.
+/// The agent a registration says this Frontend is of: its tabs are one
+/// agent's, and so is what they are signed in to. Its image's scope is
+/// `instance`, so the daemon registers every Frontend with an agent as
+/// its owner, and the other arm is never taken: it is there because
+/// the owner is read from a value that has other shapes.
 fn agent(request: &Request) -> Result<key::Agent, String> {
     match &request.which {
         Which::Owner(key::Owner::Agent(agent)) => Ok(agent.clone()),
-        Which::Owner(key::Owner::Template) => Err("Frontend is one agent's, and this one is its template's: declare it with the scope `instance`".to_string()),
-        Which::Index(_) => Err("Frontend is one agent's dependency tool, and this one is a standalone tool: an agent declares it, with the scope `instance`".to_string()),
+        _ => Err("Frontend is one agent's own, and this registration names no agent as its owner".to_string()),
     }
 }
 
@@ -44,11 +42,11 @@ fn agent(request: &Request) -> Result<key::Agent, String> {
 /// 1. Arguments that are not [`Arguments`] are `400`, with why: this
 ///    is the only check of them there is, and what it says is what a
 ///    person reads as the tool's start error.
-/// 2. A tool that is not one agent's dependency tool is `400`: see
+/// 2. A registration that names no agent as its owner is `400`: see
 ///    [`agent`].
 /// 3. A second registration is `409`, whatever it carries.
 /// 4. Otherwise `200`, with [`permissions`]. A tool declares no
-///    dependencies.
+///    tools.
 pub async fn register(State(state): State<Shared>, Json(request): Json<Request>) -> Result<(StatusCode, Json<Response>), (StatusCode, Json<Value>)> {
     // Rule 1.
     let arguments = serde_json::from_value::<Arguments>(request.arguments.clone()).map_err(|error| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": error.to_string() }))))?;
@@ -69,28 +67,21 @@ mod tests {
 
     #[test]
     fn the_tool_asks_for_the_frontends_its_arguments_reach_and_to_find_them() {
-        let arguments: Arguments = serde_json::from_value(json!({ "dependency_tools": { "any_tags": ["frontends"] }, "standalone_tools": { "tools": [] } })).expect("the arguments");
-        assert_eq!(
-            serde_json::to_value(permissions(&arguments)).expect("the grants are JSON"),
-            json!([
-                { "dependency_tools": { "actions": ["frontend", "get", "list"], "within": { "any_tags": ["frontends"] } } },
-                { "standalone_tools": { "actions": ["frontend", "get", "list"], "within": { "tools": [] } } }
-            ])
-        );
+        let arguments: Arguments = serde_json::from_value(json!({ "tools": { "any_tags": ["frontends"] } })).expect("the arguments");
+        assert_eq!(serde_json::to_value(permissions(&arguments)).expect("the grants are JSON"), json!([{ "tools": { "actions": ["frontend", "get", "list"], "within": { "any_tags": ["frontends"] } } }]));
     }
 
     fn registration(which: Value) -> Request {
-        let mut request = json!({ "arguments": {}, "template": "77aa", "image": { "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "references": [] }, "kind": "dependency_tool" });
+        let mut request = json!({ "arguments": {}, "template": "77aa", "image": { "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "references": [] }, "kind": "tool" });
         request.as_object_mut().expect("an object").extend(which.as_object().expect("an object").clone());
         serde_json::from_value(request).expect("a registration")
     }
 
     #[test]
-    fn a_frontend_is_one_agents_dependency_tool() {
+    fn a_frontend_is_one_agents_own() {
         let helper = json!({ "template": "9f2c", "index": 2, "name": "helper" });
         let agent = agent(&registration(json!({ "owner": { "agent": helper } }))).expect("an agent's");
         assert_eq!((agent.template.as_str(), agent.index, agent.name.as_deref()), ("9f2c", 2, Some("helper")));
-        assert!(super::agent(&registration(json!({ "owner": "template" }))).expect_err("its template's").contains("scope `instance`"));
-        assert!(super::agent(&registration(json!({ "index": 0 }))).expect_err("standalone").contains("standalone tool"));
+        assert!(super::agent(&registration(json!({ "owner": "template" }))).is_err());
     }
 }
