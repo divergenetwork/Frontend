@@ -6,55 +6,47 @@
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
-    "description": "The arguments a Frontend is made with: which tools' frontends its\nagent may open. Both are required, and nothing else is taken.\n\nWhoever may open a tool's frontend may do whatever a person could\ndo there, so these are what the agent is trusted with.",
+    "description": "Which tools' frontends the agent may open. Whoever may open a tool's\nfrontend may do whatever a person could do there, so this is what\nthe agent is trusted with.",
     "type": "object",
     "properties": {
-      "dependency_tools": {
-        "description": "The dependency tools whose frontends the agent may open. One\nof: the word `\"any\"`, every one; a list, `{\"tools\":\n[{\"template\": \"…\", \"owner\": {\"agent\": {\"template\": \"…\",\n\"index\": 0}}}]}`, exactly those, where an `owner` is one agent\nor the word `\"template\"`; or tags, `{\"any_tags\":\n[\"frontends\"]}`, those that carry them. A list of none,\n`{\"tools\": []}`, is no dependency tool.",
-        "$ref": "#/$defs/Reach_DependencyToolsListed"
-      },
-      "standalone_tools": {
-        "description": "The standalone tools whose frontends the agent may open. One\nof: the word `\"any\"`, every one; a list, `{\"tools\":\n[{\"template\": \"…\", \"index\": 0}]}`, exactly those; or tags,\n`{\"any_tags\": [\"frontends\"]}`. A list of none, `{\"tools\": []}`,\nis no standalone tool.",
-        "$ref": "#/$defs/Reach_StandaloneToolsListed"
+      "tools": {
+        "description": "The tools whose frontends the agent may open. One of: the word\n`\"any\"`, every one; a list, `{\"tools\": [{\"template\": \"…\",\n\"owner\": {\"agent\": {\"template\": \"…\", \"index\": 0}}}]}`, exactly\nthose, where an `owner` is one agent or the word `\"template\"`;\nor tags, `{\"any_tags\": [\"frontends\"]}`, those that carry them. A\nlist of none, `{\"tools\": []}`, is no tool. Required: nothing is\nallowed by leaving it out.",
+        "$ref": "#/$defs/Reach_ToolsListed"
       }
     },
     "additionalProperties": false,
     "required": [
-      "dependency_tools",
-      "standalone_tools"
+      "tools"
     ],
     "examples": [
       {
-        "dependency_tools": "any",
-        "standalone_tools": {
-          "tools": []
-        }
+        "tools": "any"
       }
     ],
     "$defs": {
-      "Reach_DependencyToolsListed": {
+      "Reach_ToolsListed": {
         "anyOf": [
           {
             "type": "string",
             "const": "any"
           },
           {
-            "$ref": "#/$defs/DependencyToolsListed"
+            "$ref": "#/$defs/ToolsListed"
           },
           {
             "$ref": "#/$defs/Tags"
           }
         ]
       },
-      "DependencyToolsListed": {
-        "description": "Exactly the dependency tools listed, as a grant's `within` names them: the\nobject `{\"tools\":[…]}`, one member and no other, so that it\ndecodes as neither the word `\"any\"` nor a tags test. Each is a [`Key`]: the dependency template and whose the tool is.\nIt reaches those and no other, whatever their tags, judged at every\nrequest; one that does not exist, or no longer does, is reached by\nnothing. An empty list reaches nothing. See\n[`Reach`](crate::shared::permission::Reach).",
+      "ToolsListed": {
+        "description": "Exactly the tools listed, as a grant's `within` names them: the\nobject `{\"tools\":[…]}`, one member and no other, so that it\ndecodes as neither the word `\"any\"` nor a tags test. Each is a\n[`Key`]: the tool's template and whose the tool is.\nIt reaches those and no other, whatever their tags, judged at every\nrequest; one that does not exist, or no longer does, is reached by\nnothing. An empty list reaches nothing. See\n[`Reach`](crate::shared::permission::Reach).",
         "type": "object",
         "properties": {
           "tools": {
-            "description": "The dependency tools reached.",
+            "description": "The tools reached.",
             "type": "array",
             "items": {
-              "$ref": "#/$defs/DependencyToolKey"
+              "$ref": "#/$defs/ToolKey"
             }
           }
         },
@@ -63,17 +55,17 @@
           "tools"
         ]
       },
-      "DependencyToolKey": {
-        "description": "One dependency tool a grant reaches, by what names it once and for\nall on the daemon that holds it: the dependency template it runs\nfrom, and whose it is. One JSON object,\n`{\"template\":…,\"owner\":…}`. No other member decodes.",
+      "ToolKey": {
+        "description": "One tool a grant reaches, by what names it once and for\nall on the daemon that holds it: the tool template it is made\nfrom, and whose it is. One JSON object,\n`{\"template\":…,\"owner\":…}`. No other member decodes.",
         "type": "object",
         "properties": {
           "template": {
-            "description": "The dependency template, by id.",
+            "description": "The tool template, by id.",
             "type": "string"
           },
           "owner": {
             "description": "Whose the tool is: see [`Owner`].",
-            "$ref": "#/$defs/DependencyToolKeyOwner"
+            "$ref": "#/$defs/ToolKeyOwner"
           }
         },
         "additionalProperties": false,
@@ -82,11 +74,11 @@
           "owner"
         ]
       },
-      "DependencyToolKeyOwner": {
-        "description": "Whose a listed dependency tool is: the one agent it is for, or\nnobody in particular. Externally tagged on the wire, snake case:\n`{\"agent\":{\"template\":…,\"index\":…}}`, or the string `\"template\"`. An\nagent is named by its template and index and never by its name,\nwhich may be given again.",
+      "ToolKeyOwner": {
+        "description": "Whose a listed tool is: the one agent it is for, or\nnobody in particular. Externally tagged on the wire, snake case:\n`{\"agent\":{\"template\":…,\"index\":…}}`, or the string `\"template\"`. An\nagent is named by its template and index and never by its name,\nwhich may be given again. A tool another daemon runs has no form\nhere: no list names one.",
         "oneOf": [
           {
-            "description": "The one agent, once and for all: a tool's whose\ntemplate's `scope` is `instance`.",
+            "description": "The one agent, once and for all: a tool's whose\ntemplate's image's `scope` is `instance`.",
             "type": "object",
             "properties": {
               "agent": {
@@ -99,7 +91,7 @@
             "additionalProperties": false
           },
           {
-            "description": "Every agent that declares the template: a tool's whose\ntemplate's `scope` is `template`.",
+            "description": "Nobody in particular: a tool's whose template's image's\n`scope` is `template`.",
             "type": "string",
             "const": "template"
           }
@@ -146,58 +138,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "Reach_StandaloneToolsListed": {
-        "anyOf": [
-          {
-            "type": "string",
-            "const": "any"
-          },
-          {
-            "$ref": "#/$defs/StandaloneToolsListed"
-          },
-          {
-            "$ref": "#/$defs/Tags"
-          }
-        ]
-      },
-      "StandaloneToolsListed": {
-        "description": "Exactly the standalone tools listed, as a grant's `within` names them: the\nobject `{\"tools\":[…]}`, one member and no other, so that it\ndecodes as neither the word `\"any\"` nor a tags test. Each is a [`Key`]: the template and index that are one tool's on the daemon holding it.\nIt reaches those and no other, whatever their tags, judged at every\nrequest; one that does not exist, or no longer does, is reached by\nnothing. An empty list reaches nothing. See\n[`Reach`](crate::shared::permission::Reach).",
-        "type": "object",
-        "properties": {
-          "tools": {
-            "description": "The standalone tools reached.",
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/StandaloneToolKey"
-            }
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "tools"
-        ]
-      },
-      "StandaloneToolKey": {
-        "description": "One standalone tool a grant reaches, by what names it once and for\nall on the daemon that holds it: the template it was made from and\nits number among every tool that daemon ever made from that\ntemplate. The pair is given to nothing else ever, so a listed tool\nthat is deleted is reached by nothing after. No name is carried: a\nname is optional and may be given again, and a grant must not come\nto reach another tool by one being renamed. No other member\ndecodes.",
-        "type": "object",
-        "properties": {
-          "template": {
-            "description": "The template the tool was made from, by id.",
-            "type": "string"
-          },
-          "index": {
-            "description": "The tool's number among all tools the daemon ever made from\nthat template.",
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "template",
-          "index"
-        ]
       }
     }
   },
@@ -208,234 +148,147 @@
   "frontend": true
 }
 ---
-
 # Frontend
 
-The tool an agent uses other tools' frontends with.
+A browser for an agent, for other tools' frontends.
 
-| | |
-|---|---|
-| **Source** | [github.com/divergenetwork/Frontend](https://github.com/divergenetwork/Frontend) |
-| **Image** | [`registry.diverge.network/diverge/frontend`](https://diverge.network/registry/diverge/frontend) |
-
-A tool's **frontend** is its own website, made for a person: a page
-to set it up, to sign in at, to watch it. An agent has no browser, so
-it cannot open one. This tool is a browser for it. The agent opens a
-tab on a frontend, reads the page as text or sees it as an image, and
-clicks and types in it, as a person would.
+A tool's **frontend** is its own website, made for a person: a page to
+set it up at, to sign in at, to watch it. An agent has no browser, so
+it cannot open one. With this tool it can: it opens a tab on a
+frontend, reads the page as text or sees it as an image, and clicks
+and types in it, as a person would.
 
 It is for any frontend: an ordinary page of buttons and fields, and a
-page that shows a remote desktop in a canvas, which is read by
-screenshot and acted on by a point.
+page that shows a remote desktop, which the agent reads by screenshot
+and acts on by pointing.
 
-Each agent has a tool of its own. The image's `scope` is `instance`,
-and its `mode` is `lazy`: it runs while a call is in progress, while
-it has a tab open, and while a person [watches it](#watching-it).
+## Setting it up
 
-## Adding it to your agents
+Say which tools' frontends the agent may open, in `tools`, make the
+tool's template, and give it to the agent:
 
-It is a dependency tool. An agent's image declares it:
-
-```json
-{
-  "image": { "digest": "sha256:…", "references": [{ "registry": "registry.diverge.network", "name": "diverge/frontend" }] },
+```bash
+diverge run tools templates create '{
+  "image": {"digest": "sha256:<this image's digest>",
+            "references": [{"registry": "registry.diverge.network", "name": "diverge/frontend"}]},
   "extra_memory": 0,
   "extra_disk": 0,
-  "arguments": {
-    "dependency_tools": "any",
-    "standalone_tools": { "tools": [] }
-  }
-}
+  "arguments": {"tools": "any"}
+}'
+# {"created":"<tool template id>"}
+diverge run agents edit '{"agent":{"name":"<agent>"},"patch":[{"op":"add","path":"/tools/<tool template id>","value":{}}]}'
 ```
 
-- **`dependency_tools`** is which dependency tools' frontends the
-  agent may open: a reach over the daemon's dependency tools, as a
-  grant's `within` states one. `"any"`, `{"tools": […]}`, or tags. It
-  is required, and a list of none, `{"tools": []}`, reaches none.
-- **`standalone_tools`** is the same, for standalone tools.
+`tools` is the one argument, and it is required:
 
-**These two are what the agent is trusted with.** Whoever may open a
-tool's frontend may do whatever a person could do there. Nothing
-narrows them further: an agent may open every frontend they reach,
-whether the tool is attached to it or not.
-
-The tool asks its daemon for `frontend`, `get` and `list` over each,
-and for nothing else.
-
-## A frontend, and its tab
-
-**A frontend is named by its link**, as a request from a tool carries
-one, and as `list_frontends` states it:
-
-| The tool | Its link |
+| `tools` | the frontends the agent may open |
 |---|---|
-| An agent's dependency tool | `diverge://dependency-tools/<template>/<agent template>/<agent index>/frontend` |
-| A template's dependency tool | `diverge://dependency-tools/<template>/frontend` |
-| A standalone tool | `diverge://standalone-tools/<template>/<index>/frontend` |
+| `"any"` | every tool's |
+| `{"tools": [{"template": "…", "owner": "template"}, {"template": "…", "owner": {"agent": {"template": "…", "index": 0}}}]}` | exactly the tools listed |
+| `{"any_tags": ["…"]}`, `{"all_tags": ["…"]}`, or both | the tools that carry those tags |
+| `{"tools": []}` | none |
 
-- **One tab is one frontend.** `open_frontend` opens a tab, or answers
-  the one already open on that link. A tab is `t1`, `t2`, and so on,
-  and is always said with the link it is connected to.
-- **A tab stays on its frontend.** `navigate` sends it to another path
-  beneath `/frontend`, back, forward, or loads it again. Another
-  frontend is another tab.
-- **A tab stays open until `close_tab` closes it.** The tool closes
-  none by itself. While a tab's page keeps a connection open, the
-  tool behind it stays running, so a tab that is done with is closed.
-- **Nothing is kept.** The tool has no database. Stopped, it has no
-  tabs, and a frontend is opened again.
-- **Whether a tool has a frontend is found by opening it.** The
-  daemon's list does not say. Opening one that has none is an error
-  that says so.
+- **This is what the agent is trusted with.** Whoever may open a
+  tool's frontend may do whatever a person could do there. The agent
+  may open every frontend `tools` reaches, whether or not it has that
+  tool itself.
+- **Each agent has a Frontend of its own**, with its own tabs.
+- **It has 1.25 GiB of memory.** The browser takes about 300 MiB
+  while any tab is open, an ordinary page some tens more, and a page
+  that shows a remote desktop about a hundred. For an agent that
+  keeps many tabs open, make the template with `extra_memory`.
+
+## What an agent does with it
+
+An agent sees each tool as `frontend_<name>`.
+
+| tabs | |
+|---|---|
+| `list_frontends` | the tools whose frontends it may open, each with its link |
+| `open_frontend` | opens a tab on a frontend |
+| `list_tabs` | the open tabs |
+| `close_tab` | closes a tab |
+| `get_memory` | what each tab, the browser and the container hold |
+
+| seeing a page | |
+|---|---|
+| `take_snapshot` | the page as text: what it says, and what can be acted on |
+| `take_screenshot` | the page as an image |
+| `zoom` | a part of the page as a larger image |
+
+| acting on a page | |
+|---|---|
+| `click`, `fill`, `fill_form` | clicks an element, or sets one or several fields |
+| `type_text`, `press_key` | types, or presses a key or a chord such as `Control+V` |
+| `click_at`, `drag_at`, `scroll_at` | clicks, drags or scrolls at a point |
+| `navigate` | goes to another page of the same frontend, back, forward, or reloads |
+| `wait_for` | waits for the page to say a text |
+| `handle_dialog` | answers an alert, a confirm or a prompt |
+
+- **A frontend is named by its link**, as a request from a tool
+  carries one: `diverge://tools/<template>/<agent template>/<agent
+  index>/frontend` for a tool that is one agent's, and
+  `diverge://tools/<template>/frontend` for one that is shared.
+- **One tab is one frontend**, and it stays open until the agent
+  closes it. While a tab is open, the tool behind it may be kept
+  running.
+- **A remote desktop needs an agent that can see images.** What is
+  inside one is not text.
 
 ## What a page can reach
 
-**Its own frontend, and nothing else.** Each tab is a browser context
-of its own, with a proxy of its own that serves one frontend. A page
-cannot reach another tab's frontend, another tool, the internet, the
-daemon, or anything else in the container. What a tab keeps, such as
-cookies, is its own, and is gone when it is closed.
-
-Every request a page makes goes to the daemon as the agent's tool,
-which is who the frontend is told is asking.
-
-**A page may copy, and may not read what was copied.** The browser
-has one clipboard for all its tabs. A page writes to it, as its Copy
-button does, and no page reads it of its own accord: what is there is
-pasted with `press_key` and `Control+V`, which is the agent's doing.
-
-**The tool runs nothing in a page**, and gives the agent no way to.
-A click is the pointer pressed and let go, a key is a key, and what is
-read is what the browser itself says of the page.
-
-## Seeing a page
-
-| Tool | What it answers |
-|---|---|
-| `take_snapshot` | The page as text: what it says, and what can be acted on. |
-| `take_screenshot` | The page as an image, 1280 by 800 pixels. |
-| `zoom` | A part of the page as an image, up to four times as large. |
-
-**A snapshot** is the way to read a page and to find what to act on:
-
-```text
-tab t1 · diverge://dependency-tools/77aa…/9f2c…/0/frontend · "Set up" · /frontend/
-- heading "Sign in" [level=1]
-- text: Paste the key here.
-- textbox "Key" [ref=e1]
-- button "Done" [ref=e2]
-- canvas [ref=e3] [box=0,120,1280,680]
-```
-
-- **A line is one thing**, indented beneath what holds it: its role,
-  its name, and what is so of it.
-- **What can be acted on has a `ref`.** An element keeps its `ref` for
-  as long as it lasts, and a `ref` is good only from the last
-  snapshot: one that was not in it, or whose element has gone, is
-  refused, and a new snapshot says what is there.
-- **A canvas and an image are stated with where they are**, as
-  `[box=x,y,width,height]`. What is inside one is not text.
-
-**A screenshot** is for what a snapshot cannot say: what is inside a
-canvas, which is how a remote desktop is shown. Its pixels are what a
-point's `x` and `y` are counted in, from the top left corner.
-
-## Acting on a page
-
-| Tool | What it does |
-|---|---|
-| `click` | Clicks an element, by its `ref`; twice with `double`. |
-| `fill` | Sets a field, by its `ref`, to a `value`: what it held is replaced. |
-| `fill_form` | Sets several fields at once. |
-| `type_text` | Types where the focus is, a key at a time; Enter after with `submit`. |
-| `press_key` | Presses a key or a chord, as `Enter` or `Control+V`. |
-| `click_at` | Clicks a point: `left`, `right` or `middle`, 1 to 3 times as one. |
-| `drag_at` | Presses at one point, moves to another, and lets go. |
-| `scroll_at` | Turns the wheel at a point. |
-| `navigate` | Sends the tab to another path of its frontend, `back`, `forward` or `reload`. |
-| `wait_for` | Waits for the page to say a text, or to say it no longer. |
-| `handle_dialog` | Answers an alert, a confirm or a prompt. |
-
-- **Each answers the page as it is after**, as `then` says: a
-  `snapshot`, a `screenshot`, or `none`. Absent, it is a snapshot for
-  what acts by `ref` or by key, and a screenshot for what acts by
-  point.
-- **`fill` sets a field whole.** A text field takes text, a select
-  the text of one of its options, a checkbox or a radio `true` or
-  `false`. A select with no such option is refused, with the options
-  it has.
-- **A chord that is the browser's own does it.** `Control+A`,
-  `Control+C`, `Control+X`, `Control+V` and `Control+Z` select all,
-  copy, cut, paste and undo, as they do under a person's hands.
-- **A remote desktop is used by point and by key.** `take_screenshot`
-  shows it, `click_at` presses in it, and `type_text` and `press_key`
-  send it keys once it has been clicked.
-- **A page that opens a dialog stops there.** An alert, a confirm or
-  a prompt blocks its page. Whatever is asked of the tab says so until
-  `handle_dialog` answers it.
-
-## Tabs and memory
-
-| Tool | What it answers |
-|---|---|
-| `list_frontends` | The tools whose frontends the agent may open, each with its link and the tab open on it. |
-| `open_frontend` | A tab on a frontend, with a first snapshot. |
-| `list_tabs` | The open tabs, each with what it is connected to. |
-| `close_tab` | Closes a tab. |
-| `get_memory` | Each tab's memory, the browser's, and the container's. |
-
-**A tab holds memory**: some tens of megabytes for an ordinary page,
-and about a hundred for one that shows a remote desktop. The browser
-itself holds about three hundred while any tab is open. The image has
-1.25 GiB. `get_memory` states what each tab holds and what is free in the
-container, so that an agent can tell whether another tab would fit,
-or which to close. A template's `extra_memory` adds to it.
-
-**The browser runs while there are tabs.** It starts with the first
-and stops with the last, and holds no memory between.
+- **Its own frontend, and nothing else.** A page cannot reach another
+  tab's frontend, another tool, the internet, the daemon, or anything
+  else in the container. What a tab keeps, such as cookies, is gone
+  when it is closed.
+- **The frontend is told the agent's Frontend is asking.** A frontend
+  that serves only people may refuse it.
+- **A page may copy, and may not read what was copied.** What is on
+  the clipboard is pasted only by the agent.
+- **The agent runs no script in a page.** It clicks, types and reads,
+  and nothing else.
 
 ## Watching it
 
-The tool has a frontend of its own, for a person: it shows what the
-agent does with its tabs, as it does it.
+The tool has a frontend of its own, for you: it shows what the agent
+does with its tabs, as it does it. Open it from the tool's frontend
+tab in the Diverge viewer.
 
-- **The tabs**, each with its page's title and path and the tool it
-  is connected to, and which the agent used last.
-- **One tab's page**, as the agent's browser shows it, again whenever
-  it changes: the one the agent used last, or the one the watcher
-  picks.
-- **The pointer**, where the agent last put it, with a mark where it
-  pressed and a line where it dragged.
-- **What the agent does**: each call of a tool as it ends, with what
-  it was done to, and why it was refused where it was.
-
-**It is for watching, and for nothing else.** Nothing done there
-reaches a page: it has no way to click, type, open or close. Which
-tab is shown is all a watcher chooses, and it changes nothing for the
-agent.
-
-- **What the agent types is said by its length**, and never as
-  itself. The page is shown as it is, so what a page shows of what
-  was typed is seen, and what a page hides is hidden.
-- **Whoever may open this tool's frontend sees what the agent sees**
-  of every frontend it opens. That is who to let open it.
-- **Watching starts nothing.** It opens no tab and starts no browser:
-  with no tab open, it says so. While it is open, it keeps the tool
-  running, as any open frontend does.
-- **Nothing is recorded.** A watcher who arrives late is shown the
-  last hundred things done, which are gone when the tool stops.
-- **The agent does not open it.** `open_frontend` refuses the tool's
-  own link.
+- **You see** the tabs, one tab's page as the agent's browser shows
+  it, where the agent last put the pointer, and each thing it does.
+- **It is for watching only.** Nothing you do there reaches a page.
+- **What the agent types is shown by its length**, never as itself.
+  The page is shown as it is, so what a page displays of it is seen.
+- **Whoever may open this frontend sees every frontend the agent
+  opens.** Grant it with that in mind.
+- **Nothing is recorded.** A watcher who arrives late sees the last
+  hundred things done.
 
 ## What it does not do
 
 - **It does not browse the web.** A tab reaches one tool's frontend.
-- **It does not read a canvas.** What is inside one is seen in a
-  screenshot, by an agent that can see an image.
-- **It does not download or upload a file.** A page that would save
-  one does not.
-- **It does not open a second window.** A tab is one page: a link or
-  a script that would open another opens none, and the agent is told
-  that the page tried.
-- **It does not sign in for a person.** Where a frontend asks a person
-  for what is only theirs to give, it is still theirs to give.
+- **It does not download or upload a file.**
+- **It does not open a second window.** A page that tries opens none,
+  and the agent is told.
+- **It does not sign in for a person.** What is only a person's to
+  give is still theirs to give.
+
+## What it is allowed to do
+
+It asks to open, read and list the tools `tools` reaches, and nothing
+else.
+
+## What it keeps
+
+Nothing. Stopped, it has no tabs, and a frontend is opened again.
+
+## If it does not work
+
+| what the agent is told | why | what to do |
+|---|---|---|
+| The tool may not open that frontend | `tools` does not reach it | Make the template with a `tools` that does |
+| The tool's image declares no frontend | That tool has none | Nothing: it has no page to open |
+| The link is no frontend's | It is a link of another kind, or one written for an older Diverge | Use the link `list_frontends` gives |
+| A tab is refused for memory | The container is full | Close a tab, or make the template with more `extra_memory` |
+
+Source: [github.com/divergenetwork/Frontend](https://github.com/divergenetwork/Frontend).

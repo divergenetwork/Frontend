@@ -14,15 +14,17 @@ A tool's frontend is its own website, made for a person. An agent has
 no browser, so this tool is one for it: the agent opens a tab on a
 frontend, reads the page as text or sees it as an image, and clicks
 and types in it. The [document](Frontend/.diverge/DIVERGE.md) says how
-to add it to an agent, what its arguments are, and what each of its
-tools does.
+to give an agent the tool, which frontends it may open, and what the
+agent can then do.
+
+What follows is for building and releasing the image.
 
 ## How it is made
 
 | Part | What it is |
 |---|---|
 | [`link.rs`](Frontend/src/link.rs) | A frontend's link, read into the tool it names |
-| [`door.rs`](Frontend/src/door.rs) | The daemon's `frontend` request, for either kind of tool |
+| [`door.rs`](Frontend/src/door.rs) | The daemon's `frontend` request, and its list of tools |
 | [`proxy.rs`](Frontend/src/proxy.rs) | A tab's proxy: one frontend, and nothing else |
 | [`browser.rs`](Frontend/src/browser.rs) | Chromium, headless, and the one connection that controls it |
 | [`tabs.rs`](Frontend/src/tabs.rs) | The tabs, and what each is connected to |
@@ -50,7 +52,7 @@ a Chromium or a Chrome, and pass without one where it is not set.
 
 `FRONTEND_BY_HAND` is for trying the image with no daemon: a JSON
 object of a frontend's link to the address its tool's program serves
-at, as `{"diverge://standalone-tools/<template>/0/frontend":
+at, as `{"diverge://tools/<template>/frontend":
 "127.0.0.1:8081"}`. With it set the daemon is not asked: a link in it
 is opened at its address, and any other is not found.
 
