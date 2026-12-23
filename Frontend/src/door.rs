@@ -1,10 +1,10 @@
 //! The door to a tool's frontend: one HTTP request, carried to the
 //! tool that serves it.
 //!
-//! A tool's frontend is reached through the daemon, which judges the
+//! A tool's frontend is reached through the civilization, which judges the
 //! grant, starts the tool where it is stopped, and tells the tool who
 //! asks. So a request the browser makes is made again here, as the
-//! daemon's `frontend` request.
+//! civilization's `frontend` request.
 //!
 //! The rules:
 //!
@@ -20,15 +20,15 @@
 //! 4. **Letting go of a request ends it**, which is what lets the tool
 //!    behind it stop.
 //! 5. **By hand, a door is an address.** Where the environment names
-//!    one for a tool, the request goes straight there, with no daemon:
+//!    one for a tool, the request goes straight there, with no civilization:
 //!    for a tool run beside this one to be tried, and for the tests.
-//! 6. **The daemon lists the tools this one may open**: those its
+//! 6. **The civilization lists the tools this one may open**: those its
 //!    grant reaches. Whether one has a frontend is not
 //!    in a list, and is found when it is opened.
 //! 7. **A tool with tabs is held up.** A lazy tool is stopped when it
 //!    is idle, and a tab on a page that keeps no connection open
 //!    would let it be. So while there is a tab, one scope is kept open
-//!    on the daemon connection, which the daemon counts as a hold.
+//!    on the civilization connection, which the civilization counts as a hold.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -36,7 +36,7 @@ use std::pin::Pin;
 
 use bytes::Bytes;
 use diverge_sdk::container_proxy::inside::Client;
-use diverge_sdk::daemon::endpoints::tools;
+use diverge_sdk::civilization::endpoints::tools;
 use diverge_sdk::shared::containers::frontend::request::Head;
 use futures_util::{Stream, StreamExt as _};
 use http_body_util::combinators::BoxBody;
@@ -45,7 +45,7 @@ use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::mpsc;
 
-use crate::daemon::Daemon;
+use crate::civilization::Civilization;
 use crate::link::Tool;
 
 /// What names, in the environment, the doors that are addresses: a
@@ -88,8 +88,8 @@ pub enum Sent {
 
 /// The way into an open request: rules 1, 3 and 4.
 pub enum Writer {
-    /// A tool's, on the daemon.
-    Daemon(tools::frontend::client::execute::Frontend),
+    /// A tool's, on the civilization.
+    Civilization(tools::frontend::client::execute::Frontend),
     /// One by hand.
     Hand(mpsc::Sender<Sent>),
 }
@@ -99,7 +99,7 @@ impl Writer {
     /// the pieces keep their order. Whether it was.
     pub async fn body(&self, bytes: &[u8]) -> bool {
         match self {
-            Writer::Daemon(way) => way.body(bytes).await.is_ok(),
+            Writer::Civilization(way) => way.body(bytes).await.is_ok(),
             Writer::Hand(way) => way.send(Sent::Body(Bytes::copy_from_slice(bytes))).await.is_ok(),
         }
     }
@@ -107,7 +107,7 @@ impl Writer {
     /// End the body.
     pub async fn end(&self) {
         match self {
-            Writer::Daemon(way) => drop(way.end().await),
+            Writer::Civilization(way) => drop(way.end().await),
             Writer::Hand(way) => drop(way.send(Sent::End).await),
         }
     }
@@ -115,35 +115,35 @@ impl Writer {
     /// Let go of the request: rule 4.
     pub async fn cancel(&self) {
         match self {
-            Writer::Daemon(way) => drop(way.cancel().await),
+            Writer::Civilization(way) => drop(way.cancel().await),
             // Letting go of the sender is what ends one by hand.
             Writer::Hand(_) => {}
         }
     }
 }
 
-/// The doors: the daemon, and where the environment names any, the
+/// The doors: the civilization, and where the environment names any, the
 /// addresses that stand in for it.
 #[derive(Default)]
 pub struct Doors {
-    /// The daemon, over one connection kept.
-    pub daemon: Daemon,
+    /// The civilization, over one connection kept.
+    pub civilization: Civilization,
     /// The doors that are addresses, by the tool's link: rule 5.
     hand: HashMap<String, String>,
 }
 
 impl Doors {
     /// The doors the environment names: rule 5. With none named, or
-    /// what is named unread, every door is the daemon's.
+    /// what is named unread, every door is the civilization's.
     pub fn of_environment() -> Doors {
         let hand = std::env::var(BY_HAND).ok().and_then(|named| serde_json::from_str(&named).ok()).unwrap_or_default();
-        Doors { daemon: Daemon::default(), hand }
+        Doors { civilization: Civilization::default(), hand }
     }
 
-    /// Doors that are these addresses, and no daemon's.
+    /// Doors that are these addresses, and no civilization's.
     #[cfg(test)]
     pub fn by_hand(hand: &[(&Tool, &str)]) -> Doors {
-        Doors { daemon: Daemon::default(), hand: hand.iter().map(|(tool, address)| (tool.link(), (*address).to_string())).collect() }
+        Doors { civilization: Civilization::default(), hand: hand.iter().map(|(tool, address)| (tool.link(), (*address).to_string())).collect() }
     }
 
     /// Whether any door is an address: the tool is then run by hand.
@@ -165,7 +165,7 @@ impl Doors {
         use tools::frontend::server::response;
         let request = request::Frame { tool: tool.reference(), head, relay: None };
         let (answers, way) = self
-            .daemon
+            .civilization
             .open(client, "the tool's frontend", |handle| {
                 let request = request.clone();
                 async move { execute::execute(&handle, &request).await }
@@ -178,13 +178,13 @@ impl Doors {
             Ok(response::Frame::Forbidden) => Frame::Forbidden,
             Ok(response::Frame::NoFrontend) => Frame::NoFrontend,
             Ok(response::Frame::Error(error)) => Frame::Error(error.0.to_string()),
-            Err(error) => Frame::Error(format!("the daemon's answer was lost: {error}")),
+            Err(error) => Frame::Error(format!("the civilization's answer was lost: {error}")),
         });
-        Ok((Box::pin(answers), Writer::Daemon(way)))
+        Ok((Box::pin(answers), Writer::Civilization(way)))
     }
 }
 
-/// A tool the daemon lists to this one: rule 6.
+/// A tool the civilization lists to this one: rule 6.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     /// The tool.
@@ -199,24 +199,24 @@ pub struct Listed {
 }
 
 /// What keeps this tool's container up while it has tabs: a scope
-/// open on its daemon connection, which is let go by letting go of
+/// open on its civilization connection, which is let go by letting go of
 /// this. Rule 7.
 pub struct Hold(#[expect(dead_code, reason = "held for what letting go of it does")] Box<dyn std::any::Any + Send>);
 
 impl Doors {
-    /// The tools whose frontends this tool may open, as the daemon
+    /// The tools whose frontends this tool may open, as the civilization
     /// lists them to it: rule 6. By hand, they are the doors named.
     pub async fn listed(&self, client: &Client) -> Result<Vec<Listed>, String> {
         if self.handed() {
             return Ok(self.hand.keys().filter_map(|link| Tool::read(link).ok()).map(|tool| Listed { tool, name: None, image: None, deployed: true }).collect());
         }
-        use diverge_sdk::daemon::key;
+        use diverge_sdk::civilization::key;
         use tools::list::client::{execute, request};
         use tools::list::server::response::Frame as Said;
         let mut listed = Vec::new();
         let request = request::Frame::default();
         let (mut answers, _cancel) = self
-            .daemon
+            .civilization
             .open(client, "the list of tools", |handle| {
                 let request = request.clone();
                 async move { execute::execute(&handle, &request).await }
@@ -228,24 +228,24 @@ impl Doors {
                     let (agent, name) = match found.owner {
                         key::Owner::Agent(agent) => (Some((agent.template, agent.index)), agent.name),
                         key::Owner::Template => (None, None),
-                        // Another daemon's tool has no frontend here.
-                        key::Owner::Daemon(_) => continue,
+                        // Another civilization's tool has no frontend here.
+                        key::Owner::Civilization(_) => continue,
                     };
                     let image = found.template.as_ref().and_then(|template| template.image.references.first()).map(|reference| reference.name.clone());
                     listed.push(Listed { tool: Tool { template: found.id, agent }, name, image, deployed: found.deployed });
                 }
                 Some(Ok(Said::Listed | Said::Forbidden)) => break,
-                Some(Ok(Said::Error(error))) => return Err(format!("the daemon could not list the tools: {}", error.0)),
+                Some(Ok(Said::Error(error))) => return Err(format!("the civilization could not list the tools: {}", error.0)),
                 Some(Ok(_)) => {}
-                Some(Err(error)) => return Err(format!("the daemon did not finish listing the tools: {error}")),
-                None => return Err("the daemon ended its list of tools before it was whole".to_string()),
+                Some(Err(error)) => return Err(format!("the civilization did not finish listing the tools: {error}")),
+                None => return Err("the civilization ended its list of tools before it was whole".to_string()),
             }
         }
         Ok(listed)
     }
 
     /// Hold this tool's container up: rule 7. Nothing where it is run
-    /// by hand, or where the daemon would not open the scope: a tab
+    /// by hand, or where the civilization would not open the scope: a tab
     /// that keeps a connection open holds it all the same.
     pub async fn held(&self, client: &Client) -> Option<Hold> {
         if self.handed() {
@@ -255,7 +255,7 @@ impl Doors {
         // A list of nothing, never finished: the least a scope can be.
         let request = request::Frame { count: Some(0), ..request::Frame::default() };
         let opened = self
-            .daemon
+            .civilization
             .open(client, "the hold", |handle| {
                 let request = request.clone();
                 async move { execute::execute(&handle, &request).await }
@@ -271,7 +271,7 @@ pub fn upgrades(headers: &[(String, String)]) -> bool {
     headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("upgrade"))
 }
 
-/// A request made straight at `address`: rule 5. What a daemon would
+/// A request made straight at `address`: rule 5. What a civilization would
 /// carry is carried here by one HTTP connection.
 async fn hand(address: &str, head: Head) -> Result<(Answers, Writer), String> {
     let stream = tokio::net::TcpStream::connect(address).await.map_err(|error| format!("nothing answers at {address}: {error}"))?;

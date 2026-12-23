@@ -22,7 +22,7 @@
 mod act;
 mod arguments;
 mod browser;
-mod daemon;
+mod civilization;
 mod door;
 mod link;
 mod mcp;

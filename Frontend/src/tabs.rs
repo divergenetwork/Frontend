@@ -17,7 +17,7 @@
 //! 5. **The browser runs while there are tabs**, and so does the hold
 //!    that keeps this tool's container up: see
 //!    [`browser`](crate::browser) and [`door`](crate::door).
-//! 6. **A tab the door would not open is no tab.** Where the daemon
+//! 6. **A tab the door would not open is no tab.** Where the civilization
 //!    says the tool is not found, not this tool's to open, or has no
 //!    frontend, opening is an error that says which, and nothing is
 //!    kept.
@@ -570,10 +570,10 @@ pub mod tests {
         let state = handed(&[(&one, &first), (&other, &second)]);
         let (tab, _) = state.tabs.opened(&state, &one.link()).await.expect("opened");
         // The second tab's page tries the first tab's proxy, the first tool itself, the
-        // daemon's port and the open internet, and then its own frontend.
+        // civilization's port and the open internet, and then its own frontend.
         *script.lock().expect("the script") = format!(
             "const tried = (address) => fetch(address, {{ mode: 'no-cors' }}).catch(() => null); \
-             Promise.all([tried('{}/frontend/probe'), tried('http://{first}/frontend/probe'), tried('http://127.0.0.1:80/daemon'), tried('http://example.com/')]) \
+             Promise.all([tried('{}/frontend/probe'), tried('http://{first}/frontend/probe'), tried('http://127.0.0.1:80/civilization'), tried('http://example.com/')]) \
              .then(() => fetch('/frontend/probe')).then((own) => own.text()).then((own) => {{ document.title = 'tried: ' + own; }});",
             tab.proxy.origin()
         );

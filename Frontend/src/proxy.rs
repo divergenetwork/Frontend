@@ -13,7 +13,7 @@
 //! 2. **Only that address is reached.** A request for any other host,
 //!    any other port, or any other scheme is refused: the open
 //!    internet, another tab's frontend, and whatever else listens in
-//!    the container, the daemon's connection among it.
+//!    the container, the civilization's connection among it.
 //! 3. **Only what is beneath `/frontend` is the tool's.** Beside it,
 //!    the two files of Diverge's theme are answered here, as the
 //!    viewer answers them. Anything else is not found.
@@ -512,7 +512,7 @@ at('pad').oncontextmenu = event => event.preventDefault();
         let browser = browser(&proxy);
         let at = proxy.origin();
         // Rule 2: another port of the loopback, the tool's own address, and the open internet.
-        for elsewhere in ["http://127.0.0.1:80/daemon".to_string(), format!("http://{address}/frontend/"), "http://example.com/".to_string(), "http://localhost/frontend/".to_string()] {
+        for elsewhere in ["http://127.0.0.1:80/civilization".to_string(), format!("http://{address}/frontend/"), "http://example.com/".to_string(), "http://localhost/frontend/".to_string()] {
             let refused = browser.get(&elsewhere).send().await.expect("answered");
             assert_eq!(refused.status().as_u16(), 403, "{elsewhere}");
             assert!(refused.text().await.expect("why").contains("nothing else"));

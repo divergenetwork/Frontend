@@ -35,7 +35,7 @@ fn example() -> Value {
 }
 
 impl Arguments {
-    /// The tools reached, as the daemon's grant states a reach over
+    /// The tools reached, as the civilization's grant states a reach over
     /// them.
     pub fn tools(&self) -> tools::Within {
         match self.tools.clone() {

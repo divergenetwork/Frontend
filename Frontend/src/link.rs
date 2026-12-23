@@ -8,15 +8,15 @@
 //!    `diverge://tools/<template>/frontend` for one that is nobody's
 //!    in particular.
 //! 2. **Nothing else is a frontend's link**: not another tab of a
-//!    tool, and not an agent, an account or another daemon's tool,
+//!    tool, and not an agent, an account or another civilization's tool,
 //!    which have no frontend to open here.
-//! 3. **A link names no daemon.** It is read against the daemon this
+//! 3. **A link names no civilization.** It is read against the civilization this
 //!    tool is on.
 //! 4. **A tool is named once and for all**, by its template and whose
 //!    it is, and never by a name.
 
-use diverge_sdk::daemon::link::{self, Link, Tab, Target};
-use diverge_sdk::daemon::reference;
+use diverge_sdk::civilization::link::{self, Link, Tab, Target};
+use diverge_sdk::civilization::reference;
 use serde_json::{Value, json};
 
 /// A tool whose frontend may be opened: rule 4.
@@ -35,7 +35,7 @@ impl Tool {
         let link: Link = text.trim().parse().map_err(|error| format!("`{text}` is no Diverge link: {error}. A frontend's link is as `diverge://tools/<template>/<agent template>/<agent index>/frontend`"))?;
         let tool = match link.target {
             Target::Tool { template, agent } => Tool { template, agent: agent.map(|agent| (agent.template, agent.index)) },
-            other => return Err(format!("that link is to one of the daemon's `{}`, which has no frontend this tool opens: only a tool of this daemon's has", other.family())),
+            other => return Err(format!("that link is to one of the civilization's `{}`, which has no frontend this tool opens: only a tool of this civilization's has", other.family())),
         };
         if link.tab != Tab::Frontend {
             return Err(format!("that link is to the tool's `{}`, and this opens frontends: a frontend's link ends in `/frontend`", link.tab.name()));
@@ -50,7 +50,7 @@ impl Tool {
         Link::new(target, Tab::Frontend).map(|link| link.to_string()).unwrap_or_default()
     }
 
-    /// It, as the daemon's requests name a tool.
+    /// It, as the civilization's requests name a tool.
     pub fn reference(&self) -> reference::Tool {
         reference::Tool {
             template: self.template.clone(),
@@ -84,7 +84,7 @@ mod tests {
         }
         // Space around one is not part of it.
         assert_eq!(Tool::read("  diverge://tools/77aa/frontend\n"), Ok(shared.clone()));
-        // As the daemon's requests name them.
+        // As the civilization's requests name them.
         assert_eq!(serde_json::to_value(own.reference()).expect("JSON"), json!({ "template": "77aa", "owner": { "agent": { "template": "9f2c", "index": 3 } } }));
         assert_eq!(serde_json::to_value(shared.reference()).expect("JSON"), json!({ "template": "77aa", "owner": "template" }));
         // As a tab says them.

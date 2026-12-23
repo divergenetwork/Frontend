@@ -332,7 +332,7 @@ pub fn all() -> Vec<Tool> {
     vec![
         tool::<Listing>(
             "list_frontends",
-            "The tools whose frontends this agent may open, as `frontends`: each with its `link`, which `open_frontend` takes, the `tool` it names, a `name` and an `image` where the daemon states one, whether it is `deployed` now, and the `tab` open on it, where there is one. A frontend is a tool's own website, made for a person: this tool is how an agent uses one. Whether a tool has a frontend is not known until it is opened. `after` and `before` are a `link`. Answers `more_before` and `more_after`.",
+            "The tools whose frontends this agent may open, as `frontends`: each with its `link`, which `open_frontend` takes, the `tool` it names, a `name` and an `image` where the civilization states one, whether it is `deployed` now, and the `tab` open on it, where there is one. A frontend is a tool's own website, made for a person: this tool is how an agent uses one. Whether a tool has a frontend is not known until it is opened. `after` and `before` are a `link`. Answers `more_before` and `more_after`.",
         ),
         tool::<Open>(
             "open_frontend",

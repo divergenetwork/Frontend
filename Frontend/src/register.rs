@@ -1,12 +1,12 @@
 //! `POST /register`: the registration, once, and what the tool asks of
-//! the daemon.
+//! the civilization.
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use diverge_sdk::container_proxy::inside::register::request::Request;
 use diverge_sdk::container_proxy::inside::register::response::Response;
-use diverge_sdk::daemon::key;
+use diverge_sdk::civilization::key;
 use diverge_sdk::shared::containers::request::Which;
 use diverge_sdk::shared::permission::{Grant, tools};
 use serde_json::{Value, json};
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::arguments::Arguments;
 use crate::state::{Own, Shared};
 
-/// What the tool asks of the daemon, over the tools its arguments
+/// What the tool asks of the civilization, over the tools its arguments
 /// reach and no other:
 ///
 /// - **`frontend`**, which is how its browser is served a tool's
@@ -27,7 +27,7 @@ fn permissions(arguments: &Arguments) -> Vec<Grant> {
 
 /// The agent a registration says this Frontend is of: its tabs are one
 /// agent's, and so is what they are signed in to. Its image's scope is
-/// `instance`, so the daemon registers every Frontend with an agent as
+/// `instance`, so the civilization registers every Frontend with an agent as
 /// its owner, and the other arm is never taken: it is there because
 /// the owner is read from a value that has other shapes.
 fn agent(request: &Request) -> Result<key::Agent, String> {

@@ -3,7 +3,7 @@
 use std::sync::{Arc, OnceLock};
 
 use diverge_sdk::container_proxy::inside::Client;
-use diverge_sdk::daemon::key;
+use diverge_sdk::civilization::key;
 
 use crate::door::Doors;
 use crate::tabs::Tabs;
@@ -23,7 +23,7 @@ pub struct Own {
 /// its registration gave it.
 #[derive(Default)]
 pub struct State {
-    /// The proxy, as one client: the daemon.
+    /// The proxy, as one client: the civilization.
     pub client: Client,
     /// The doors to other tools' frontends.
     pub doors: Doors,
