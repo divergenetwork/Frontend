@@ -163,7 +163,7 @@ impl Doors {
         }
         use tools::frontend::client::{execute, request};
         use tools::frontend::server::response;
-        let request = request::Frame { tool: tool.reference(), head, relay: None, via: None };
+        let request = request::Frame { tool: tool.reference(), head, relay: None };
         let (answers, way) = self
             .daemon
             .open(client, "the tool's frontend", |handle| {
