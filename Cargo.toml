@@ -4,7 +4,7 @@
 name = "frontend"
 publish = false
 # The image's version: what a release tags it with.
-version = "1.0.4"
+version = "1.0.5"
 edition = "2024"
 authors = ["Objective Artificial Intelligence, Inc."]
 license = "MIT"
@@ -15,7 +15,7 @@ name = "frontend"
 path = "src/main.rs"
 
 [dependencies]
-diverge-sdk = { version = "1.1.1" }
+diverge-sdk = { version = "1.1.2" }
 axum = { version = "0.8.9" }
 rmcp = { version = "3.16.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 schemars = { version = "1.2.3" }
