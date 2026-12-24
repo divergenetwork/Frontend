@@ -4,10 +4,10 @@
 # The container proxy is NOT in this image. The provider puts it beside
 # the program at run time.
 #
-# Build from the repository's root, which is the context, since the
-# crate is a member of the workspace there:
+# Build from the repository's root, which is the context, and is the
+# crate's own folder:
 #
-#     podman build -f Frontend/Containerfile .
+#     podman build -f Containerfile .
 #
 # The Diverge SDK comes from crates.io, so the build needs the network
 # and nothing else beside the repository.
@@ -25,7 +25,8 @@ RUN apk add --no-cache build-base
 WORKDIR /build
 
 COPY Cargo.toml Cargo.lock ./
-COPY Frontend Frontend
+COPY src src
+COPY .diverge .diverge
 
 RUN cargo build --release --locked -p frontend
 
@@ -49,7 +50,7 @@ COPY --from=build /build/target/release/frontend /usr/local/bin/frontend
 # arguments, what it needs, and its icons, read by the registry when the
 # image is pushed. Copied from the source, the same bytes on every
 # platform.
-COPY Frontend/.diverge /.diverge
+COPY .diverge /.diverge
 
 # The program's own server, on the loopback: 8080, or whatever `PORT`
 # names. Nothing is exposed: the proxy is the only thing that dials

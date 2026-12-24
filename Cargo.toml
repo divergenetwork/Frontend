@@ -1,28 +1,35 @@
-# Frontend: a tool an agent uses other tools' frontends with, through a
-# browser of its own. Its one member is its image.
-[workspace]
-resolver = "3"
-members = ["Frontend"]
-
-[workspace.package]
+# The image `frontend`: the tool an agent uses other tools' frontends
+# with, through a browser of its own.
+[package]
+name = "frontend"
+publish = false
+# The image's version: what a release tags it with.
+version = "1.0.3"
 edition = "2024"
 authors = ["Ronald Lewis Riggles III"]
 license = "MIT"
 repository = "https://github.com/divergenetwork/Frontend"
 
-[workspace.dependencies]
+[[bin]]
+name = "frontend"
+path = "src/main.rs"
+
+[dependencies]
 diverge-sdk = { version = "1.1.0" }
 axum = { version = "0.8.9" }
 rmcp = { version = "3.16.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 schemars = { version = "1.2.3" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
-tokio = { version = "1.54.1", default-features = false, features = ["net", "rt-multi-thread", "sync"] }
+tokio = { version = "1.54.1", default-features = false, features = ["net", "rt-multi-thread", "sync", "fs", "io-util", "macros", "process", "time"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake"] }
 bytes = { version = "1.12.2" }
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
 http-body-util = { version = "0.1.5" }
 hyper = { version = "1.13.1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
-chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde"] }
+
+[dev-dependencies]
+axum = { version = "0.8.9", features = ["ws"] }
 reqwest = { version = "0.13.5", default-features = false }
-tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake"] }
