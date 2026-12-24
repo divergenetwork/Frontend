@@ -8,8 +8,8 @@
 //!    `diverge://tools/<template>/frontend` for one that is nobody's
 //!    in particular.
 //! 2. **Nothing else is a frontend's link**: not another tab of a
-//!    tool, and not an agent, an account or another civilization's tool,
-//!    which have no frontend to open here.
+//!    tool, and not an agent or an account, which have no frontend to
+//!    open here.
 //! 3. **A link names no civilization.** It is read against the civilization this
 //!    tool is on.
 //! 4. **A tool is named once and for all**, by its template and whose

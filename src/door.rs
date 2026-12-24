@@ -228,10 +228,8 @@ impl Doors {
                     let (agent, name) = match found.owner {
                         key::Owner::Agent(agent) => (Some((agent.template, agent.index)), agent.name),
                         key::Owner::Template => (None, None),
-                        // Another civilization's tool has no frontend here.
-                        key::Owner::Civilization(_) => continue,
                     };
-                    let image = found.template.as_ref().and_then(|template| template.image.references.first()).map(|reference| reference.name.clone());
+                    let image = found.template.image.references.first().map(|reference| reference.name.clone());
                     listed.push(Listed { tool: Tool { template: found.id, agent }, name, image, deployed: found.deployed });
                 }
                 Some(Ok(Said::Listed | Said::Forbidden)) => break,
