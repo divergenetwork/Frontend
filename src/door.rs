@@ -1,8 +1,8 @@
 //! The door to a tool's frontend: one HTTP request, carried to the
 //! tool that serves it.
 //!
-//! A tool's frontend is reached through the civilization, which judges the
-//! grant, starts the tool where it is stopped, and tells the tool who
+//! A tool's frontend is reached through the civilization, which asks this
+//! tool's authorizer, starts the tool where it is stopped, and tells the tool who
 //! asks. So a request the browser makes is made again here, as the
 //! civilization's `frontend` request.
 //!
@@ -10,7 +10,7 @@
 //!
 //! 1. **A request is a head, then its body in pieces, then its end.**
 //! 2. **The answer is a head, then its body in pieces**; or that the
-//!    tool is not found, that this tool may not open it, that its
+//!    tool is not found, that the authorizer refused it, that its
 //!    image declares no frontend, or an error. Nothing follows one of
 //!    those.
 //! 3. **An answer of status `101` switches the protocol**: after it,
@@ -22,21 +22,26 @@
 //! 5. **By hand, a door is an address.** Where the environment names
 //!    one for a tool, the request goes straight there, with no civilization:
 //!    for a tool run beside this one to be tried, and for the tests.
-//! 6. **The civilization lists the tools this one may open**: those its
-//!    grant reaches. Whether one has a frontend is not
-//!    in a list, and is found when it is opened.
+//! 6. **What the arguments name is what may be opened**: every tool, or
+//!    the [`Reach`] of a list. Whether one has a frontend is not in a
+//!    list, and is found when it is opened.
 //! 7. **A tool with tabs is held up.** A lazy tool is stopped when it
 //!    is idle, and a tab on a page that keeps no connection open
-//!    would let it be. So while there is a tab, one scope is kept open
-//!    on the civilization connection, which the civilization counts as a hold.
+//!    would let it be. So while there is a tab, a scope is kept open
+//!    on the civilization connection, which the civilization counts as a
+//!    hold: a [`Reach`]'s lists, or where every tool is reached, a list
+//!    of nothing.
+//! 8. **Every request says why it is made**, for the authorizer.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::convert::Infallible;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use diverge_sdk::container_proxy::inside::Client;
-use diverge_sdk::civilization::endpoints::tools;
+use diverge_sdk::civilization::endpoints::{agents, tools};
+use diverge_sdk::civilization::key::exact;
 use diverge_sdk::shared::containers::frontend::request::Head;
 use futures_util::{Stream, StreamExt as _};
 use http_body_util::combinators::BoxBody;
@@ -45,13 +50,35 @@ use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::mpsc;
 
+use crate::arguments::Tools;
 use crate::civilization::Civilization;
 use crate::link::Tool;
+use crate::reach::{Not, Reach, Said, Saying, Source, Whole};
+use crate::state::Own;
 
 /// What names, in the environment, the doors that are addresses: a
 /// JSON object of a tool's link to the address its program serves at,
 /// as `{"diverge://…/frontend": "127.0.0.1:8081"}`. Rule 5.
 pub const BY_HAND: &str = "FRONTEND_BY_HAND";
+
+/// Why each request is made: rule 8.
+const OPENING: &str = "The agent that has this Frontend is using this tool's frontend, in its browser";
+const LISTING: &str = "Listing the tools whose frontends the agent that has this Frontend may open, as its template names them";
+const RECORD: &str = "Reading which tools are attached to an agent, whose tools' frontends this Frontend's template lets its agent open";
+const TEMPLATE: &str = "Reading which tools an agent has by its template, whose tools' frontends this Frontend's template lets its agent open";
+const HOLDING: &str = "Staying up while the agent that has this Frontend has tabs open: this lists nothing";
+
+/// A request the authorizer refused: what it was for, and what was said
+/// of it, if anything was.
+fn unauthorized(what: &str, why: Option<String>) -> String {
+    let why = why.map(|why| format!(": {why}")).unwrap_or_default();
+    format!("this Frontend is not authorized to {what}{why}")
+}
+
+/// A request the authorizer gave no answer to, and why.
+fn unanswered(what: &str, why: &str) -> String {
+    format!("whether this Frontend may {what} could not be asked of its authorizer: {why}")
+}
 
 /// One piece of an answer: rules 2 and 3.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,8 +94,8 @@ pub enum Frame {
     Body(Bytes),
     /// Nothing is the tool named.
     NotFound,
-    /// This tool holds no grant that reaches it.
-    Forbidden,
+    /// The authorizer refused it, and why.
+    Refused(String),
     /// The tool's image declares no frontend.
     NoFrontend,
     /// No answer, or one broken off, and why.
@@ -127,7 +154,7 @@ impl Writer {
 #[derive(Default)]
 pub struct Doors {
     /// The civilization, over one connection kept.
-    pub civilization: Civilization,
+    pub civilization: Arc<Civilization>,
     /// The doors that are addresses, by the tool's link: rule 5.
     hand: HashMap<String, String>,
 }
@@ -137,13 +164,13 @@ impl Doors {
     /// what is named unread, every door is the civilization's.
     pub fn of_environment() -> Doors {
         let hand = std::env::var(BY_HAND).ok().and_then(|named| serde_json::from_str(&named).ok()).unwrap_or_default();
-        Doors { civilization: Civilization::default(), hand }
+        Doors { civilization: Arc::default(), hand }
     }
 
     /// Doors that are these addresses, and no civilization's.
     #[cfg(test)]
     pub fn by_hand(hand: &[(&Tool, &str)]) -> Doors {
-        Doors { civilization: Civilization::default(), hand: hand.iter().map(|(tool, address)| (tool.link(), (*address).to_string())).collect() }
+        Doors { civilization: Arc::default(), hand: hand.iter().map(|(tool, address)| (tool.link(), (*address).to_string())).collect() }
     }
 
     /// Whether any door is an address: the tool is then run by hand.
@@ -163,7 +190,7 @@ impl Doors {
         }
         use tools::frontend::client::{execute, request};
         use tools::frontend::server::response;
-        let request = request::Frame { tool: tool.reference(), head, relay: None };
+        let request = request::Frame { tool: tool.reference(), head, justification: Some(OPENING.to_string()), relay: None };
         let (answers, way) = self
             .civilization
             .open(client, "the tool's frontend", |handle| {
@@ -175,7 +202,9 @@ impl Doors {
             Ok(response::Frame::Head(head)) => Frame::Head { status: head.status, headers: head.headers },
             Ok(response::Frame::Body(bytes)) => Frame::Body(bytes),
             Ok(response::Frame::NotFound) => Frame::NotFound,
-            Ok(response::Frame::Forbidden) => Frame::Forbidden,
+            Ok(response::Frame::Unauthorized) => Frame::Refused(unauthorized("open that tool's frontend", None)),
+            Ok(response::Frame::UnauthorizedWithMessage(why)) => Frame::Refused(unauthorized("open that tool's frontend", Some(why))),
+            Ok(response::Frame::UnauthorizedWithError(error)) => Frame::Error(unanswered("open that tool's frontend", &error.0.to_string())),
             Ok(response::Frame::NoFrontend) => Frame::NoFrontend,
             Ok(response::Frame::Error(error)) => Frame::Error(error.0.to_string()),
             Err(error) => Frame::Error(format!("the civilization's answer was lost: {error}")),
@@ -184,7 +213,7 @@ impl Doors {
     }
 }
 
-/// A tool the civilization lists to this one: rule 6.
+/// A tool the civilization lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     /// The tool.
@@ -203,43 +232,131 @@ pub struct Listed {
 /// this. Rule 7.
 pub struct Hold(#[expect(dead_code, reason = "held for what letting go of it does")] Box<dyn std::any::Any + Send>);
 
-impl Doors {
-    /// The tools whose frontends this tool may open, as the civilization
-    /// lists them to it: rule 6. By hand, they are the doors named.
-    pub async fn listed(&self, client: &Client) -> Result<Vec<Listed>, String> {
-        if self.handed() {
-            return Ok(self.hand.keys().filter_map(|link| Tool::read(link).ok()).map(|tool| Listed { tool, name: None, image: None, deployed: true }).collect());
-        }
-        use diverge_sdk::civilization::key;
+/// The civilization, as a [`Reach`] asks it.
+struct Asking {
+    civilization: Arc<Civilization>,
+    client: Arc<Client>,
+}
+
+/// A tool, as the civilization lists it.
+fn found(found: tools::list::server::response::Listed) -> Listed {
+    use diverge_sdk::civilization::key;
+    let (agent, name) = match found.owner {
+        key::Owner::Agent(agent) => (Some((agent.template, agent.index)), agent.name),
+        key::Owner::Template => (None, None),
+    };
+    let image = found.template.image.references.first().map(|reference| reference.name.clone());
+    Listed { tool: Tool { template: found.id, agent }, name, image, deployed: found.deployed }
+}
+
+impl Source for Asking {
+    async fn tools(&self, filter: tools::list::client::request::Filter) -> Result<Saying<Listed>, Not> {
         use tools::list::client::{execute, request};
-        use tools::list::server::response::Frame as Said;
-        let mut listed = Vec::new();
-        let request = request::Frame::default();
-        let (mut answers, _cancel) = self
-            .civilization
-            .open(client, "the list of tools", |handle| {
-                let request = request.clone();
-                async move { execute::execute(&handle, &request).await }
-            })
-            .await?;
+        use tools::list::server::response::Frame as Heard;
+        let request = request::Frame { justification: Some(LISTING.to_string()), relay: None, filter, arguments: false, count: None };
+        let (answers, cancel) = self.civilization.open(&self.client, "the list of tools", |handle| {
+            let request = request.clone();
+            async move { execute::execute(&handle, &request).await }
+        }).await.map_err(Not::Failed)?;
+        Ok(Box::pin(answers.map(move |heard| {
+            // Kept for as long as the answers are.
+            let _ = &cancel;
+            match heard {
+                Ok(Heard::Added(listed) | Heard::Changed(listed)) => Said::Is(found(listed)),
+                Ok(Heard::Removed(listed)) => Said::Gone(found(listed)),
+                Ok(Heard::Listed) => Said::Whole,
+                Ok(Heard::Unauthorized) => Said::Refused(unauthorized("list those tools", None)),
+                Ok(Heard::UnauthorizedWithMessage(why)) => Said::Refused(unauthorized("list those tools", Some(why))),
+                Ok(Heard::UnauthorizedWithError(error)) => Said::Failed(unanswered("list those tools", &error.0.to_string())),
+                Ok(Heard::Error(error)) => Said::Failed(format!("the civilization could not list the tools: {}", error.0)),
+                Err(error) => Said::Failed(format!("the civilization's list of tools was lost: {error}")),
+            }
+        })))
+    }
+
+    async fn attached(&self, agent: exact::Agent) -> Result<Saying<BTreeSet<String>>, Not> {
+        use agents::list::client::{execute, request};
+        use agents::list::server::response::Frame as Heard;
+        let filter = request::Filter { agents: vec![agent], ..request::Filter::default() };
+        let request = request::Frame { justification: Some(RECORD.to_string()), relay: None, filter, count: None };
+        let (answers, cancel) = self.civilization.open(&self.client, "an agent's record", |handle| {
+            let request = request.clone();
+            async move { execute::execute(&handle, &request).await }
+        }).await.map_err(Not::Failed)?;
+        Ok(Box::pin(answers.map(move |heard| {
+            // Kept for as long as the answers are.
+            let _ = &cancel;
+            match heard {
+                Ok(Heard::Added(agent) | Heard::Changed(agent)) => Said::Is(agent.tools.into_keys().collect()),
+                Ok(Heard::Removed(_)) => Said::Gone(BTreeSet::new()),
+                Ok(Heard::Listed) => Said::Whole,
+                Ok(Heard::Unauthorized) => Said::Refused(unauthorized("read an agent's record", None)),
+                Ok(Heard::UnauthorizedWithMessage(why)) => Said::Refused(unauthorized("read an agent's record", Some(why))),
+                Ok(Heard::UnauthorizedWithError(error)) => Said::Failed(unanswered("read an agent's record", &error.0.to_string())),
+                Ok(Heard::Error(error)) => Said::Failed(format!("the civilization could not read an agent's record: {}", error.0)),
+                Err(error) => Said::Failed(format!("the civilization's answer on an agent was lost: {error}")),
+            }
+        })))
+    }
+
+    async fn template(&self, id: String) -> Result<BTreeSet<String>, Not> {
+        use agents::templates::get::client::{execute, request};
+        use agents::templates::get::server::response::Frame as Heard;
+        let request = request::Frame { id, arguments: false, justification: Some(TEMPLATE.to_string()), relay: None };
+        let heard = self.civilization.open(&self.client, "an agent template", |handle| {
+            let request = request.clone();
+            async move { execute::execute(&handle, &request).await }
+        }).await.map_err(Not::Failed)?;
+        // One answer, and not a stream of them.
+        match heard {
+            Heard::Found(listed) => Ok(listed.template.tools.into_iter().collect()),
+            Heard::NotFound => Ok(BTreeSet::new()),
+            Heard::Unauthorized => Err(Not::Refused(unauthorized("read an agent template", None))),
+            Heard::UnauthorizedWithMessage(why) => Err(Not::Refused(unauthorized("read an agent template", Some(why)))),
+            Heard::UnauthorizedWithError(error) => Err(Not::Failed(unanswered("read an agent template", &error.0.to_string()))),
+            Heard::Error(error) => Err(Not::Failed(format!("the civilization could not read an agent template: {}", error.0))),
+        }
+    }
+}
+
+impl Doors {
+    /// What a list in the arguments reaches, followed: rule 6. `None`
+    /// where every tool is reached, or it is run by hand.
+    pub fn reach(&self, client: &Arc<Client>, own: Option<&Own>) -> Result<Option<Reach>, String> {
+        if self.handed() {
+            return Ok(None);
+        }
+        let own = own.ok_or("this Frontend has not been registered yet")?;
+        let Tools::Only(entries) = &own.tools else { return Ok(None) };
+        let source = Arc::new(Asking { civilization: Arc::clone(&self.civilization), client: Arc::clone(client) });
+        Ok(Some(Reach::followed(source, entries, &own.agent.clone().into())))
+    }
+
+    /// The tools whose frontends the agent may open, and why any are not
+    /// known: rule 6. By hand, they are the doors named.
+    pub async fn listed(&self, client: &Arc<Client>, own: Option<&Own>) -> Result<Whole, String> {
+        if self.handed() {
+            return Ok(Whole { tools: self.hand.keys().filter_map(|link| Tool::read(link).ok()).map(|tool| Listed { tool, name: None, image: None, deployed: true }).collect(), trouble: Vec::new() });
+        }
+        if let Some(reach) = self.reach(client, own)? {
+            return Ok(reach.whole().await);
+        }
+        // Every tool: the one list of no filter.
+        let source = Asking { civilization: Arc::clone(&self.civilization), client: Arc::clone(client) };
+        let mut whole = Whole::default();
+        let mut saying = match source.tools(tools::list::client::request::Filter::default()).await {
+            Ok(saying) => saying,
+            Err(Not::Refused(why) | Not::Failed(why)) => return Err(why),
+        };
         loop {
-            match answers.next().await {
-                Some(Ok(Said::Added(found))) => {
-                    let (agent, name) = match found.owner {
-                        key::Owner::Agent(agent) => (Some((agent.template, agent.index)), agent.name),
-                        key::Owner::Template => (None, None),
-                    };
-                    let image = found.template.image.references.first().map(|reference| reference.name.clone());
-                    listed.push(Listed { tool: Tool { template: found.id, agent }, name, image, deployed: found.deployed });
-                }
-                Some(Ok(Said::Listed | Said::Forbidden)) => break,
-                Some(Ok(Said::Error(error))) => return Err(format!("the civilization could not list the tools: {}", error.0)),
-                Some(Ok(_)) => {}
-                Some(Err(error)) => return Err(format!("the civilization did not finish listing the tools: {error}")),
+            match saying.next().await {
+                Some(Said::Is(listed)) => whole.tools.push(listed),
+                Some(Said::Gone(listed)) => whole.tools.retain(|other| other.tool != listed.tool),
+                Some(Said::Whole) => return Ok(whole),
+                Some(Said::Refused(why) | Said::Failed(why)) => return Err(why),
                 None => return Err("the civilization ended its list of tools before it was whole".to_string()),
             }
         }
-        Ok(listed)
     }
 
     /// Hold this tool's container up: rule 7. Nothing where it is run
@@ -251,7 +368,7 @@ impl Doors {
         }
         use tools::list::client::{execute, request};
         // A list of nothing, never finished: the least a scope can be.
-        let request = request::Frame { count: Some(0), ..request::Frame::default() };
+        let request = request::Frame { count: Some(0), justification: Some(HOLDING.to_string()), ..request::Frame::default() };
         let opened = self
             .civilization
             .open(client, "the hold", |handle| {

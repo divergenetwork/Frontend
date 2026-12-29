@@ -23,6 +23,7 @@ What follows is for building and releasing the image.
 | Part | What it is |
 |---|---|
 | [`link.rs`](src/link.rs) | A frontend's link, read into the tool it names |
+| [`reach.rs`](src/reach.rs) | The tools the arguments name, as the civilization has them now |
 | [`door.rs`](src/door.rs) | The civilization's `frontend` request, and its list of tools |
 | [`proxy.rs`](src/proxy.rs) | A tab's proxy: one frontend, and nothing else |
 | [`browser.rs`](src/browser.rs) | Chromium, headless, and the one connection that controls it |

@@ -269,7 +269,7 @@ async fn carried(served: &Arc<Served>, mut request: Request<Incoming>, mut head:
     let (status, headers) = match answers.next().await {
         Some(Frame::Head { status, headers }) => (status, headers),
         Some(Frame::NotFound) => return refusal(StatusCode::NOT_FOUND, "the tool was not found"),
-        Some(Frame::Forbidden) => return refusal(StatusCode::FORBIDDEN, "this Frontend may not open that tool's frontend: its template's reach does not cover it"),
+        Some(Frame::Refused(why)) => return refusal(StatusCode::FORBIDDEN, &why),
         Some(Frame::NoFrontend) => return refusal(StatusCode::NOT_FOUND, "the tool's image declares no frontend"),
         Some(Frame::Error(why)) => return refusal(StatusCode::BAD_GATEWAY, &format!("the tool's frontend could not be reached: {why}")),
         Some(Frame::Body(_)) | None => return refusal(StatusCode::BAD_GATEWAY, "the tool's frontend did not answer"),

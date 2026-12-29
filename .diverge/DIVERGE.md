@@ -6,12 +6,12 @@
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
-    "description": "Which tools' frontends the agent may open. Whoever may open a tool's\nfrontend may do whatever a person could do there, so this is what\nthe agent is trusted with.",
+    "description": "Which tools' frontends the agent may open.",
     "type": "object",
     "properties": {
       "tools": {
-        "description": "The tools whose frontends the agent may open. One of: the word\n`\"any\"`, every one; a list, `{\"tools\": [{\"template\": \"…\",\n\"owner\": {\"agent\": {\"template\": \"…\", \"index\": 0}}}]}`, exactly\nthose, where an `owner` is one agent or the word `\"template\"`;\nor tags, `{\"any_tags\": [\"frontends\"]}`, those that carry them. A\nlist of none, `{\"tools\": []}`, is no tool. Required: nothing is\nallowed by leaving it out.",
-        "$ref": "#/$defs/Reach_ToolsListed"
+        "description": "The tools whose frontends the agent may open: the word `\"all\"`, or\na list, each entry of which adds the tools it names.",
+        "$ref": "#/$defs/Tools"
       }
     },
     "additionalProperties": false,
@@ -20,85 +20,85 @@
     ],
     "examples": [
       {
-        "tools": "any"
+        "tools": [
+          "self"
+        ]
       }
     ],
     "$defs": {
-      "Reach_ToolsListed": {
+      "Tools": {
+        "description": "Every tool, or those a list names.",
         "anyOf": [
           {
+            "description": "Every tool.",
+            "$ref": "#/$defs/All"
+          },
+          {
+            "description": "The tools any entry names.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Entry"
+            }
+          }
+        ]
+      },
+      "All": {
+        "description": "The word `\"all\"`.",
+        "oneOf": [
+          {
+            "description": "Every tool.",
             "type": "string",
-            "const": "any"
+            "const": "all"
+          }
+        ]
+      },
+      "Entry": {
+        "description": "Some tools.",
+        "anyOf": [
+          {
+            "description": "Every tool the agent that has this Frontend has, attached to it or\nof its template.",
+            "$ref": "#/$defs/Itself"
           },
           {
-            "$ref": "#/$defs/ToolsListed"
+            "description": "Every tool one agent has, attached to it or of its template.",
+            "$ref": "#/$defs/OfAgent"
           },
           {
+            "description": "One tool.",
+            "$ref": "#/$defs/ExactTool"
+          },
+          {
+            "description": "The tools that carry some tags.",
             "$ref": "#/$defs/Tags"
           }
         ]
       },
-      "ToolsListed": {
-        "description": "Exactly the tools listed, as a grant's `within` names them: the\nobject `{\"tools\":[…]}`, one member and no other, so that it\ndecodes as neither the word `\"any\"` nor a tags test. Each is a\n[`Key`]: the tool's template and whose the tool is.\nIt reaches those and no other, whatever their tags, judged at every\nrequest; one that does not exist, or no longer does, is reached by\nnothing. An empty list reaches nothing. See\n[`Reach`](crate::shared::permission::Reach).",
-        "type": "object",
-        "properties": {
-          "tools": {
-            "description": "The tools reached.",
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/ToolKey"
-            }
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "tools"
-        ]
-      },
-      "ToolKey": {
-        "description": "One tool a grant reaches, by what names it once and for\nall on the civilization that holds it: the tool template it is made\nfrom, and whose it is. One JSON object,\n`{\"template\":…,\"owner\":…}`. No other member decodes.",
-        "type": "object",
-        "properties": {
-          "template": {
-            "description": "The tool template, by id.",
-            "type": "string"
-          },
-          "owner": {
-            "description": "Whose the tool is: see [`Owner`].",
-            "$ref": "#/$defs/ToolKeyOwner"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "template",
-          "owner"
-        ]
-      },
-      "ToolKeyOwner": {
-        "description": "Whose a listed tool is: the one agent it is for, or\nnobody in particular. Externally tagged on the wire, snake case:\n`{\"agent\":{\"template\":…,\"index\":…}}`, or the string `\"template\"`. An\nagent is named by its template and index and never by its name,\nwhich may be given again. A tool another civilization runs has no form\nhere: no list names one.",
+      "Itself": {
+        "description": "The word `\"self\"`.",
         "oneOf": [
           {
-            "description": "The one agent, once and for all: a tool's whose\ntemplate's image's `scope` is `instance`.",
-            "type": "object",
-            "properties": {
-              "agent": {
-                "$ref": "#/$defs/Key"
-              }
-            },
-            "required": [
-              "agent"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "description": "Nobody in particular: a tool's whose template's image's\n`scope` is `template`.",
+            "description": "The tools of the agent that has this Frontend.",
             "type": "string",
-            "const": "template"
+            "const": "self"
           }
         ]
       },
-      "Key": {
-        "description": "One agent a grant reaches, by what names it once and for all on the\ncivilization that holds it: the template it was made from and its number\namong every agent that civilization ever made from that template. The\npair is given to nothing else ever, so a listed agent that is\ndeleted is reached by nothing after. No name is carried: a name is\noptional and may be given again, and a grant must not come to reach\nanother agent by one being renamed. No other member decodes.",
+      "OfAgent": {
+        "description": "One agent's tools.",
+        "type": "object",
+        "properties": {
+          "agent": {
+            "description": "The agent, by its template and index.",
+            "$ref": "#/$defs/ExactAgent"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent"
+        ]
+      },
+      "ExactAgent": {
+        "description": "One agent, by the template it was made from and its number among\nevery agent the civilization ever made from that template. The pair is\ngiven to nothing else ever, so one that is deleted is named by\nnothing after. No other member decodes.",
         "type": "object",
         "properties": {
           "template": {
@@ -106,7 +106,7 @@
             "type": "string"
           },
           "index": {
-            "description": "The agent's number among all agents the civilization ever made from\nthat template.",
+            "description": "The agent's number among all agents the civilization ever made\nfrom that template.",
             "type": "integer",
             "format": "uint64",
             "minimum": 0
@@ -118,19 +118,61 @@
           "index"
         ]
       },
-      "Tags": {
-        "description": "Which of a kind a grant reaches, by their tags: those carrying\nevery one of `all_tags` and any one of `any_tags`. A member that\nis empty is absent, and passes everything; both empty is every one\nof the kind, which `\"any\"` says more plainly. Read as a TEST, as\nthe civilization reads a `within`: a thing passes when it passes every\nmember given. The two words are the ones every list filter of the\ncivilization's already has, so a grant here and a grant of the civilization's\nread tags the same way. No other member decodes: a `within` that\nnamed something beside its tags would otherwise read as no tags at\nall, which is everything, and a grant must never widen by being\nmisread. Naming records is the other form of a\n[`Reach`](super::Reach), and is never written with this one.",
+      "ExactTool": {
+        "description": "One tool, by the tool template it is made from and whose it is. One\nJSON object, `{\"template\":…,\"owner\":…}`. No other member decodes.",
         "type": "object",
         "properties": {
-          "all_tags": {
-            "description": "Every one of these among the thing's tags. Absent when empty,\nand then any tags.",
+          "template": {
+            "description": "The tool template, by id.",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Whose the tool is: see [`Owner`].",
+            "$ref": "#/$defs/ExactOwner"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "template",
+          "owner"
+        ]
+      },
+      "ExactOwner": {
+        "description": "Whose a tool is: the one agent it is for, or nobody in particular.\nExternally tagged on the wire, snake case:\n`{\"agent\":{\"template\":…,\"index\":…}}`, or the string `\"template\"`.",
+        "oneOf": [
+          {
+            "description": "The one agent: a tool's whose template's image's `scope` is\n`instance`.",
+            "type": "object",
+            "properties": {
+              "agent": {
+                "$ref": "#/$defs/ExactAgent"
+              }
+            },
+            "required": [
+              "agent"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "description": "Nobody in particular: a tool's whose template's image's `scope`\nis `template`.",
+            "type": "string",
+            "const": "template"
+          }
+        ]
+      },
+      "Tags": {
+        "description": "Tags: at least one, in either member or both.",
+        "type": "object",
+        "properties": {
+          "any_tags": {
+            "description": "The tool carries any one of these.",
             "type": "array",
             "items": {
               "type": "string"
             }
           },
-          "any_tags": {
-            "description": "Any one of these among the thing's tags; with `all_tags`, both\nhold. Absent when empty, and then any tags.",
+          "all_tags": {
+            "description": "The tool carries every one of these.",
             "type": "array",
             "items": {
               "type": "string"
@@ -164,34 +206,45 @@ and acts on by pointing.
 
 ## Setting it up
 
-Say which tools' frontends the agent may open, in `tools`, make the
-tool's template, and give it to the agent:
+Make a tool template, and attach it to each agent that should have it,
+or list it in the `tools` of an agent template:
 
-```bash
-diverge run tools templates create '{
+```json
+{
   "image": {"digest": "sha256:<this image's digest>",
             "references": [{"registry": "registry.diverge.network", "name": "diverge/frontend"}]},
   "extra_memory": 0,
   "extra_disk": 0,
-  "arguments": {"tools": "any"}
-}'
-# {"created":"<tool template id>"}
-diverge run agents edit '{"agent":{"name":"<agent>"},"patch":[{"op":"add","path":"/tools/<tool template id>","value":{}}]}'
+  "arguments": {"tools": ["self"]},
+  "authorizer": "admin"
+}
 ```
 
-`tools` is the one argument, and it is required:
+**`tools`** is the one argument, and it is required: the tools whose
+frontends the agent may open. It is `"all"`, for every tool, or a list,
+where each entry adds some:
 
-| `tools` | the frontends the agent may open |
+| entry | the tools it adds |
 |---|---|
-| `"any"` | every tool's |
-| `{"tools": [{"template": "…", "owner": "template"}, {"template": "…", "owner": {"agent": {"template": "…", "index": 0}}}]}` | exactly the tools listed |
-| `{"any_tags": ["…"]}`, `{"all_tags": ["…"]}`, or both | the tools that carry those tags |
-| `{"tools": []}` | none |
+| `"self"` | those of the agent that has this Frontend |
+| `{"agent": {"template": "<agent template id>", "index": 1}}` | those of that agent |
+| `{"any_tags": ["…"]}`, `{"all_tags": ["…"]}`, or both in one entry | those that carry any one, or every one, of the tags |
+| `{"template": "<tool template id>", "owner": "template"}` | that shared tool |
+| `{"template": "<tool template id>", "owner": {"agent": {"template": "<agent template id>", "index": 1}}}` | that tool of that agent |
 
 - **This is what the agent is trusted with.** Whoever may open a
-  tool's frontend may do whatever a person could do there. The agent
-  may open every frontend `tools` reaches, whether or not it has that
-  tool itself.
+  tool's frontend may do whatever a person could do there.
+- **An agent's tools** are those attached to it and those its agent
+  template lists.
+- **An agent is given by its template and index**, never by its name.
+- **It is followed as it changes.** A tool detached, or that loses its
+  tag, is no longer one the agent may open, and a tab open on it is
+  closed.
+- **Whoever may tag tools, or attach them, decides with you** what an
+  entry of tags or of an agent adds. An agent allowed to do either can
+  add to its own.
+- **`authorizer`** must allow what the entries need: see
+  [What it is allowed to do](#what-it-is-allowed-to-do).
 - **Each agent has a Frontend of its own**, with its own tabs.
 - **It has 1.25 GiB of memory.** The browser takes about 300 MiB
   while any tab is open, an ordinary page some tens more, and a page
@@ -230,7 +283,7 @@ An agent sees each tool as `frontend_<name>`.
   index>/frontend` for a tool that is one agent's, and
   `diverge://tools/<template>/frontend` for one that is shared.
 - **One tab is one frontend**, and it stays open until the agent
-  closes it. While a tab is open, the tool behind it may be kept
+  closes it, or may no longer open that frontend. While a tab is open, the tool behind it may be kept
   running.
 - **A remote desktop needs an agent that can see images.** What is
   inside one is not text.
@@ -260,7 +313,7 @@ tab in the Diverge viewer.
 - **What the agent types is shown by its length**, never as itself.
   The page is shown as it is, so what a page displays of it is seen.
 - **Whoever may open this frontend sees every frontend the agent
-  opens.** Grant it with that in mind.
+  opens.** Allow it with that in mind.
 - **Nothing is recorded.** A watcher who arrives late sees the last
   hundred things done.
 
@@ -275,8 +328,24 @@ tab in the Diverge viewer.
 
 ## What it is allowed to do
 
-It asks to open, read and list the tools `tools` reaches, and nothing
-else.
+What its template's `authorizer` allows. It makes these requests, only
+for the tools `tools` names, and gives a justification with each:
+
+| request | what for |
+|---|---|
+| `tools/frontend` | to open a frontend: one request for each thing a page loads or sends |
+| `tools/list`, of the tools an entry names, or of every tool with `"all"` | to know which tools the agent may open, and to list them |
+| `agents/list`, of one agent, and `agents/templates/get`, of its template, without its arguments | for `"self"` and an `agent` entry: to know which tools it has |
+
+`"admin"` allows them, and everything else on your civilization. To allow
+it only these, name an authorizer tool of yours that does. With `"none"`
+the agent can open nothing.
+
+- **With `"admin"`, `tools` is the only limit** on which frontends the
+  agent opens. With `"all"` as well, there is none.
+- **With `"all"`, it lists every tool only when the agent asks for the
+  list.** While tabs are open it also keeps a `tools/list` of
+  `"count": 0` open, which lists nothing and keeps it from being stopped.
 
 ## What it keeps
 
@@ -286,7 +355,9 @@ Nothing. Stopped, it has no tabs, and a frontend is opened again.
 
 | what the agent is told | why | what to do |
 |---|---|---|
-| The tool may not open that frontend | `tools` does not reach it | Make the template with a `tools` that does |
+| "not one of the tools this Frontend's template lets you open" | No entry of `tools` adds it | Make the template with a `tools` that does, or attach or tag the tool |
+| "this Frontend is not authorized to…" | The template's `authorizer` does not allow that request | Allow it |
+| "the tab was closed" | The tool was detached, lost its tag, or was deleted | Nothing, or attach or tag it again |
 | The tool's image declares no frontend | That tool has none | Nothing: it has no page to open |
 | The link is no frontend's | It is a link of another kind, or one written for an older Diverge | Use the link `list_frontends` gives |
 | A tab is refused for memory | The container is full | Close a tab, or make the template with more `extra_memory` |

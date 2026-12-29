@@ -29,6 +29,7 @@ mod mcp;
 mod memory;
 mod page;
 mod proxy;
+mod reach;
 mod register;
 mod snapshot;
 mod state;

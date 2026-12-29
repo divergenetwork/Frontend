@@ -11,15 +11,16 @@
 //!    [`proxy`](crate::proxy).
 //! 3. **A tab is always said with what it is connected to**: the link
 //!    it was opened by, and the tool that link names.
-//! 4. **A tab stays until it is closed.** The tool closes none by
-//!    itself. Closing one lets go of what it held open, which is what
+//! 4. **A tab stays until it is closed**, or its tool is no longer one
+//!    whose frontend the agent may open, as [`Reach`] says: it is then
+//!    closed, and what is asked of it says why. Closing one lets go of what it held open, which is what
 //!    lets the tool behind it stop.
 //! 5. **The browser runs while there are tabs**, and so does the hold
 //!    that keeps this tool's container up: see
 //!    [`browser`](crate::browser) and [`door`](crate::door).
 //! 6. **A tab the door would not open is no tab.** Where the civilization
-//!    says the tool is not found, not this tool's to open, or has no
-//!    frontend, opening is an error that says which, and nothing is
+//!    says the tool is not found, its authorizer refuses it, the
+//!    arguments do not reach it, or it has no frontend, opening is an error that says which, and nothing is
 //!    kept.
 //! 7. **A page that asks a question blocks.** An alert, a confirm or a
 //!    prompt is kept for the tab until it is answered, and whatever is
@@ -43,6 +44,7 @@ use crate::door::Hold;
 use crate::link::Tool;
 use crate::memory;
 use crate::proxy::Proxy;
+use crate::reach::Reach;
 use crate::snapshot::References;
 use crate::state::Shared;
 
@@ -112,6 +114,29 @@ pub struct Tab {
     /// Where the pointer was last put in its page, for whoever
     /// watches: see [`watch`](crate::watch).
     pub pointer: Mutex<Option<(f64, f64)>>,
+    /// What waits for its tool to be reached no more, and holds the
+    /// container up meanwhile: rules 4 and 5.
+    following: Mutex<Option<Following>>,
+}
+
+/// A task that ends when this is let go of.
+struct Following(tokio::task::AbortHandle);
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Close `tab` once `reach` reaches its tool no more: rule 4.
+fn following(state: &Shared, tab: &Arc<Tab>, reach: Reach) {
+    let (state, id, tool) = (Arc::clone(state), tab.id.clone(), tab.tool.clone());
+    let task = tokio::spawn(async move {
+        let why = reach.lost(&tool).await;
+        // Apart, since closing the tab ends this task.
+        tokio::spawn(async move { state.tabs.lost(&id, why).await });
+    });
+    *tab.following.lock().unwrap_or_else(PoisonError::into_inner) = Some(Following(task.abort_handle()));
 }
 
 impl Tab {
@@ -177,6 +202,9 @@ struct Open {
     /// How many tabs were ever opened: what the next one is named by.
     ever: u64,
     hold: Option<Hold>,
+    /// The tabs closed since their tool was reached no more, and why:
+    /// rule 4.
+    lost: HashMap<String, String>,
 }
 
 /// The page that is a tab's own, by the browser context that is the
@@ -273,6 +301,9 @@ fn listening(state: Shared, control: Arc<Control>) {
 
 /// What is said of a tab that is not there.
 fn none(open: &Open, id: &str) -> String {
+    if let Some(why) = open.lost.get(id) {
+        return format!("the tab `{id}` was closed: its tool's frontend may no longer be opened: {why}");
+    }
     let have: Vec<&str> = open.tabs.iter().map(|tab| tab.id.as_str()).collect();
     match have.is_empty() {
         true => format!("there is no tab `{id}`: no tab is open. `open_frontend` opens one"),
@@ -285,12 +316,27 @@ impl Tabs {
     /// is open on it: rules 1, 2, 5 and 6. Whether it was opened now.
     pub async fn opened(&self, state: &Shared, link: &str) -> Result<(Arc<Tab>, bool), String> {
         let tool = Tool::read(link)?;
+        // Rule 1: asked for nothing where there is a tab.
+        {
+            let open = self.open.lock().await;
+            if !open.browser.as_ref().is_some_and(|browser| browser.control.ended())
+                && let Some(tab) = open.tabs.iter().find(|tab| tab.tool == tool)
+            {
+                *tab.used.lock().unwrap_or_else(PoisonError::into_inner) = Utc::now();
+                return Ok((Arc::clone(tab), false));
+            }
+        }
+        // Rule 6, with nothing locked: the answer is waited for.
+        let reach = state.doors.reach(&state.client, state.own.get())?;
+        if let Some(reach) = &reach {
+            reach.reaches(&tool).await.map_err(|why| format!("that frontend may not be opened: {why}"))?;
+        }
         let mut open = self.open.lock().await;
         // Rule 8.
         if open.browser.as_ref().is_some_and(|browser| browser.control.ended()) {
             emptied(&mut open, &self.pages).await;
         }
-        // Rule 1.
+        // Rule 1: opened by another call meanwhile.
         if let Some(tab) = open.tabs.iter().find(|tab| tab.tool == tool) {
             *tab.used.lock().unwrap_or_else(PoisonError::into_inner) = Utc::now();
             return Ok((Arc::clone(tab), false));
@@ -393,11 +439,13 @@ impl Tabs {
         };
         open.ever += 1;
         let now = Utc::now();
-        let tab = Arc::new(Tab { id: format!("t{}", open.ever), tool, proxy, control, context, target, session, process, opened: now, used: Mutex::new(now), dialog: Mutex::new(None), references: Mutex::new(References::default()), windows, pointer: Mutex::new(None) });
+        let tab = Arc::new(Tab { id: format!("t{}", open.ever), tool, proxy, control, context, target, session, process, opened: now, used: Mutex::new(now), dialog: Mutex::new(None), references: Mutex::new(References::default()), windows, pointer: Mutex::new(None), following: Mutex::new(None) });
         open.tabs.push(Arc::clone(&tab));
-        // Rule 5.
-        if open.hold.is_none() {
-            open.hold = state.doors.held(&state.client).await;
+        // Rules 4 and 5.
+        match reach {
+            Some(reach) => following(state, &tab, reach),
+            None if open.hold.is_none() => open.hold = state.doors.held(&state.client).await,
+            None => {}
         }
         Ok((tab, true))
     }
@@ -432,6 +480,13 @@ impl Tabs {
             emptied(&mut open, &self.pages).await;
         }
         Ok(json!({ "closed": tab.id, "link": tab.tool.link(), "tabs_left": left }))
+    }
+
+    /// Close the tab `id`, whose tool is reached no more, and keep why:
+    /// rule 4.
+    async fn lost(&self, id: &str, why: String) {
+        self.open.lock().await.lost.insert(id.to_string(), why);
+        let _ = self.closed(id).await;
     }
 
     /// The open tabs, as they are, in the order they were opened. It
@@ -557,7 +612,12 @@ pub mod tests {
         // A tab opened after is another: a name is never given again.
         let (next, _) = state.tabs.opened(&state, &one.link()).await.expect("opened");
         assert_eq!(next.id, "t2");
-        state.tabs.closed("t2").await.expect("closed");
+        // Rule 4: one whose tool is reached no more is closed, and says why.
+        state.tabs.lost("t2", "it was detached".to_string()).await;
+        assert_eq!(state.tabs.listed().await.len(), 0);
+        for why in [state.tabs.tab("t2").await.err(), state.tabs.closed("t2").await.err()] {
+            assert!(why.expect("gone").contains("may no longer be opened: it was detached"));
+        }
     }
 
     #[tokio::test]

@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock};
 use diverge_sdk::container_proxy::inside::Client;
 use diverge_sdk::civilization::key;
 
+use crate::arguments::Tools;
 use crate::door::Doors;
 use crate::tabs::Tabs;
 use crate::watch::Activity;
@@ -17,6 +18,8 @@ pub struct Own {
     /// Its own tool template, by id: what, with the agent, a
     /// link to its own frontend names.
     pub template: String,
+    /// The tools whose frontends the agent may open.
+    pub tools: Tools,
 }
 
 /// The container's own: its client of the proxy beside it, and what
@@ -24,7 +27,7 @@ pub struct Own {
 #[derive(Default)]
 pub struct State {
     /// The proxy, as one client: the civilization.
-    pub client: Client,
+    pub client: Arc<Client>,
     /// The doors to other tools' frontends.
     pub doors: Doors,
     /// The tabs, and the browser they are in.

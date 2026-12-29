@@ -332,7 +332,7 @@ pub fn all() -> Vec<Tool> {
     vec![
         tool::<Listing>(
             "list_frontends",
-            "The tools whose frontends this agent may open, as `frontends`: each with its `link`, which `open_frontend` takes, the `tool` it names, a `name` and an `image` where the civilization states one, whether it is `deployed` now, and the `tab` open on it, where there is one. A frontend is a tool's own website, made for a person: this tool is how an agent uses one. Whether a tool has a frontend is not known until it is opened. `after` and `before` are a `link`. Answers `more_before` and `more_after`.",
+            "The tools whose frontends this agent may open, as `frontends`: each with its `link`, which `open_frontend` takes, the `tool` it names, a `name` and an `image` where the civilization states one, whether it is `deployed` now, and the `tab` open on it, where there is one. A frontend is a tool's own website, made for a person: this tool is how an agent uses one. Whether a tool has a frontend is not known until it is opened. `after` and `before` are a `link`. Answers `more_before` and `more_after`, and `not_listed`, why some could not be listed, where that is so.",
         ),
         tool::<Open>(
             "open_frontend",
@@ -380,7 +380,12 @@ pub enum Answered {
 
 /// `list_frontends`.
 async fn frontends(state: &Shared, asked: Asked<'_>) -> Result<Value, String> {
-    let mut all = state.doors.listed(&state.client).await?;
+    let whole = state.doors.listed(&state.client, state.own.get()).await?;
+    if whole.tools.is_empty() && !whole.trouble.is_empty() {
+        return Err(whole.trouble.join("; "));
+    }
+    // Its own is not for it to open.
+    let mut all: Vec<_> = whole.tools.into_iter().filter(|listed| !watch::own(state, &listed.tool)).collect();
     all.sort_by_key(|listed| listed.tool.link());
     // A frontend is named, as a place in the list, by its link.
     let (page, more_before, more_after) = page::cut(all, asked, |sorted, cursor| Ok((sorted.partition_point(|listed| listed.tool.link().as_str() < cursor), sorted.partition_point(|listed| listed.tool.link().as_str() <= cursor))))?;
@@ -398,7 +403,11 @@ async fn frontends(state: &Shared, asked: Asked<'_>) -> Result<Value, String> {
         }
         items.push(item);
     }
-    Ok(page::answered("frontends", items, more_before, more_after))
+    let mut answer = page::answered("frontends", items, more_before, more_after);
+    if !whole.trouble.is_empty() {
+        answer["not_listed"] = json!(whole.trouble);
+    }
+    Ok(answer)
 }
 
 /// One call, answered or refused with why.
