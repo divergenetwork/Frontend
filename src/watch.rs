@@ -31,7 +31,7 @@
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -45,10 +45,10 @@ use chrono::{SecondsFormat, Utc};
 use rmcp::model::JsonObject;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{Mutex, broadcast, mpsc};
 
 use crate::link::Tool;
-use crate::snapshot;
+use crate::snapshot::{self, References};
 use crate::state::Shared;
 use crate::tabs::Tab;
 
@@ -84,11 +84,11 @@ impl Default for Activity {
 
 impl Activity {
     /// One thing done: kept, and told to whoever watches.
-    fn done(&self, mut did: Value) {
+    async fn done(&self, mut did: Value) {
         did["number"] = json!(self.ever.fetch_add(1, Ordering::SeqCst) + 1);
         did["at"] = json!(Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true));
         {
-            let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut kept = self.kept.lock().await;
             if kept.len() == KEPT {
                 kept.pop_front();
             }
@@ -99,9 +99,9 @@ impl Activity {
     }
 
     /// The last things done, oldest first, and what is done from now.
-    fn watched(&self) -> (Vec<Value>, broadcast::Receiver<Value>) {
+    async fn watched(&self) -> (Vec<Value>, broadcast::Receiver<Value>) {
         // Taken together, so that nothing is both or neither.
-        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = self.kept.lock().await;
         (kept.iter().cloned().collect(), self.told.subscribe())
     }
 }
@@ -126,8 +126,8 @@ fn number(arguments: &JsonObject, named: &str) -> String {
 /// What a field is, and what it is set to, as it is said: rule 4. A
 /// choice, which is one of what the page offers, is said; what is
 /// written is said by its length.
-fn filled(tab: Option<&Tab>, reference: &str, value: &str) -> String {
-    let label = tab.and_then(|tab| tab.references.lock().unwrap_or_else(PoisonError::into_inner).label(reference)).unwrap_or_else(|| reference.to_string());
+fn filled(references: Option<&References>, reference: &str, value: &str) -> String {
+    let label = references.and_then(|references| references.label(reference)).unwrap_or_else(|| reference.to_string());
     let chosen = ["checkbox", "radio", "switch", "combobox", "listbox"].iter().any(|role| label.starts_with(role));
     match chosen {
         true => format!("{label} to {value}"),
@@ -135,23 +135,23 @@ fn filled(tab: Option<&Tab>, reference: &str, value: &str) -> String {
     }
 }
 
-/// A call of a tool, as a watcher is told of it: rule 4. `tab` is the
-/// tab it names, where it names one that is open.
-fn described(name: &str, arguments: &JsonObject, tab: Option<&Tab>) -> String {
+/// A call of a tool, as a watcher is told of it: rule 4. `references`
+/// are those of the tab it names, where it names one that is open.
+fn described(name: &str, arguments: &JsonObject, references: Option<&References>) -> String {
     let text = |named: &str| arguments.get(named).and_then(Value::as_str).unwrap_or_default();
     let so = |named: &str| arguments.get(named).and_then(Value::as_bool).unwrap_or(false);
-    let label = |reference: &str| tab.and_then(|tab| tab.references.lock().unwrap_or_else(PoisonError::into_inner).label(reference)).unwrap_or_else(|| reference.to_string());
+    let label = |reference: &str| references.and_then(|references| references.label(reference)).unwrap_or_else(|| reference.to_string());
     let of = |a: &str, b: &str| format!("{},{}", number(arguments, a), number(arguments, b));
     let what = match name {
         "open_frontend" => text("link").to_string(),
         "click" => format!("{}{}", label(text("ref")), if so("double") { ", twice" } else { "" }),
-        "fill" => filled(tab, text("ref"), text("value")),
+        "fill" => filled(references, text("ref"), text("value")),
         "fill_form" => arguments
             .get("fields")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .map(|field| filled(tab, field.get("ref").and_then(Value::as_str).unwrap_or_default(), field.get("value").and_then(Value::as_str).unwrap_or_default()))
+            .map(|field| filled(references, field.get("ref").and_then(Value::as_str).unwrap_or_default(), field.get("value").and_then(Value::as_str).unwrap_or_default()))
             .collect::<Vec<_>>()
             .join("; "),
         "type_text" => format!("{}{}", length(text("text")), if so("submit") { ", then Enter" } else { "" }),
@@ -201,7 +201,11 @@ pub async fn before(state: &Shared, name: &str, arguments: &JsonObject) -> Call 
         "drag_at" => arguments.get("from_x").and_then(Value::as_f64).zip(arguments.get("from_y").and_then(Value::as_f64)),
         _ => None,
     };
-    Call { name: name.to_string(), said: described(name, arguments, tab.as_deref()), tab: named.map(str::to_string), link: arguments.get("link").and_then(Value::as_str).map(str::to_string), from }
+    let references = match &tab {
+        Some(tab) => Some(tab.references.lock().await),
+        None => None,
+    };
+    Call { name: name.to_string(), said: described(name, arguments, references.as_deref()), tab: named.map(str::to_string), link: arguments.get("link").and_then(Value::as_str).map(str::to_string), from }
 }
 
 /// A call, made: told to whoever watches, and kept. `refused` is why
@@ -218,14 +222,14 @@ pub async fn after(state: &Shared, call: Call, refused: Option<&str>) {
     if let Some(refused) = refused {
         did["refused"] = json!(refused);
     }
-    if let (true, None, Some((x, y))) = (POINTING.contains(&call.name.as_str()), refused, tab.and_then(|tab| *tab.pointer.lock().unwrap_or_else(PoisonError::into_inner))) {
+    if let (true, None, Some((x, y))) = (POINTING.contains(&call.name.as_str()), refused, tab.and_then(|tab| *tab.pointer.borrow())) {
         did["point"] = json!([x, y]);
         did["pressed"] = json!(call.name != "scroll_at");
         if let Some((x, y)) = call.from {
             did["from"] = json!([x, y]);
         }
     }
-    state.activity.done(did);
+    state.activity.done(did).await;
 }
 
 /// The tabs, as a watcher is told of them: rule 2. `chosen` is the tab
@@ -233,7 +237,7 @@ pub async fn after(state: &Shared, call: Call, refused: Option<&str>) {
 /// and the one the agent used last where it is not, or none was.
 async fn tabs(state: &Shared, chosen: Option<&str>) -> (Value, Option<Arc<Tab>>) {
     let open = state.tabs.all().await;
-    let last = open.iter().max_by_key(|tab| *tab.used.lock().unwrap_or_else(PoisonError::into_inner)).cloned();
+    let last = open.iter().max_by_key(|tab| *tab.used.borrow()).cloned();
     let shown = chosen.and_then(|chosen| open.iter().find(|tab| tab.id == chosen).cloned()).or_else(|| last.clone());
     let mut said = Vec::with_capacity(open.len());
     for tab in &open {
@@ -265,7 +269,7 @@ struct Asked {
 async fn events(State(state): State<Shared>, Query(asked): Query<Asked>) -> Response {
     let (sent, heard) = mpsc::channel::<Bytes>(8);
     tokio::spawn(async move {
-        let (kept, mut done) = state.activity.watched();
+        let (kept, mut done) = state.activity.watched().await;
         if sent.send(event("history", &json!(kept))).await.is_err() {
             return;
         }
@@ -381,16 +385,16 @@ mod tests {
         assert_eq!((said("zoom", json!({ "tab": "t1", "x0": 0, "y0": 0, "x1": 860, "y1": 200 })), said("take_snapshot", json!({ "tab": "t1" })), said("get_memory", json!({}))), ("zoom 0,0 to 860,200".to_string(), "take_snapshot".to_string(), "get_memory".to_string()));
     }
 
-    #[test]
-    fn the_last_things_done_are_kept_and_no_more() {
+    #[tokio::test]
+    async fn the_last_things_done_are_kept_and_no_more() {
         // Rule 6.
         let activity = Activity::default();
         for _ in 0..KEPT + 5 {
-            activity.done(json!({ "tool": "take_snapshot" }));
+            activity.done(json!({ "tool": "take_snapshot" })).await;
         }
-        let (kept, mut done) = activity.watched();
+        let (kept, mut done) = activity.watched().await;
         assert_eq!((kept.len(), kept[0]["number"].clone(), kept[KEPT - 1]["number"].clone()), (KEPT, json!(6), json!(KEPT + 5)));
-        activity.done(json!({ "tool": "click" }));
+        activity.done(json!({ "tool": "click" })).await;
         assert_eq!(done.try_recv().expect("told")["number"], json!(KEPT + 6));
     }
 

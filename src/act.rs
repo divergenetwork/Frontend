@@ -80,7 +80,7 @@ fn gone(reference: &str, why: &str) -> String {
 /// The element a reference is, and the middle of where it is, once it
 /// is in view: rule 2.
 async fn element(tab: &Tab, reference: &str) -> Result<(i64, f64, f64), String> {
-    let element = tab.references.lock().unwrap_or_else(std::sync::PoisonError::into_inner).element(reference)?;
+    let element = tab.references.lock().await.element(reference)?;
     tab.told("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": element })).await.map_err(|why| gone(reference, &why))?;
     let quads = tab.told("DOM.getContentQuads", json!({ "backendNodeId": element })).await.map_err(|why| gone(reference, &why))?;
     let Some(quad) = quads.pointer("/quads/0").and_then(Value::as_array).filter(|quad| quad.len() == 8) else {
@@ -93,7 +93,7 @@ async fn element(tab: &Tab, reference: &str) -> Result<(i64, f64, f64), String> 
 /// The pointer, put at a point of a tab's page: what whoever watches
 /// is shown.
 fn put(tab: &Tab, x: f64, y: f64) {
-    *tab.pointer.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((x, y));
+    tab.pointer.send_replace(Some((x, y)));
 }
 
 /// A point of the page, or why it is none: rule 3.

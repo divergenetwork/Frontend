@@ -30,7 +30,7 @@
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use diverge_sdk::shared::containers::frontend::request::Head;
@@ -69,7 +69,7 @@ struct Served {
     /// How many WebSockets it carries now: rule 5.
     open: Arc<AtomicUsize>,
     /// What the door last refused, in words: rule 6.
-    refused: Arc<Mutex<Option<String>>>,
+    refused: watch::Sender<Option<String>>,
     /// Told when it is stopped: rule 7.
     stopped: watch::Receiver<bool>,
 }
@@ -80,7 +80,7 @@ pub struct Proxy {
     pub port: u16,
     /// How many WebSockets it carries now.
     pub open: Arc<AtomicUsize>,
-    refused: Arc<Mutex<Option<String>>>,
+    refused: watch::Sender<Option<String>>,
     stop: watch::Sender<bool>,
 }
 
@@ -91,8 +91,8 @@ impl Proxy {
         let port = listener.local_addr().map_err(|error| error.to_string())?.port();
         let (stop, stopped) = watch::channel(false);
         let open = Arc::new(AtomicUsize::new(0));
-        let refused = Arc::new(Mutex::new(None));
-        let served = Arc::new(Served { state, tool, address: format!("127.0.0.1:{port}"), open: Arc::clone(&open), refused: Arc::clone(&refused), stopped });
+        let refused = watch::Sender::new(None);
+        let served = Arc::new(Served { state, tool, address: format!("127.0.0.1:{port}"), open: Arc::clone(&open), refused: refused.clone(), stopped });
         tokio::spawn(async move {
             let mut ended = served.stopped.clone();
             loop {
@@ -116,7 +116,7 @@ impl Proxy {
     /// the tool is not found, not this tool's to open, or has no
     /// frontend. Rule 6.
     pub fn refused(&self) -> Option<String> {
-        self.refused.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.refused.borrow().clone()
     }
 
     /// Stop it: rule 7.
@@ -227,7 +227,7 @@ async fn carried(served: &Arc<Served>, mut request: Request<Incoming>, mut head:
     let (mut answers, writer) = match served.state.doors.open(&served.state.client, &served.tool, head).await {
         Ok(opened) => opened,
         Err(why) => {
-            *served.refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(why.clone());
+            served.refused.send_replace(Some(why.clone()));
             return said(StatusCode::BAD_GATEWAY, &why);
         }
     };
@@ -263,7 +263,7 @@ async fn carried(served: &Arc<Served>, mut request: Request<Incoming>, mut head:
     }
     // Rule 6.
     let refusal = |status: StatusCode, why: &str| {
-        *served.refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(why.to_string());
+        served.refused.send_replace(Some(why.to_string()));
         said(status, why)
     };
     let (status, headers) = match answers.next().await {

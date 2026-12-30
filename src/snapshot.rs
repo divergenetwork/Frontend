@@ -319,7 +319,7 @@ pub async fn snapshot(tab: &Tab) -> Result<String, String> {
         }
     }
     let written = {
-        let mut references = tab.references.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut references = tab.references.lock().await;
         written(nodes, &boxes, &mut references)
     };
     let heading = heading(tab).await;

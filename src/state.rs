@@ -1,9 +1,10 @@
 //! What every door of the program shares.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use diverge_sdk::container_proxy::inside::Client;
 use diverge_sdk::civilization::key;
+use tokio::sync::OnceCell;
 
 use crate::arguments::Tools;
 use crate::door::Doors;
@@ -33,7 +34,7 @@ pub struct State {
     /// The tabs, and the browser they are in.
     pub tabs: Tabs,
     /// What its registration gave it, once it is registered.
-    pub own: OnceLock<Own>,
+    pub own: OnceCell<Own>,
     /// What the agent did, for whoever watches: see
     /// [`watch`](crate::watch).
     pub activity: Activity,

@@ -33,11 +33,12 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
+use tokio::sync::{Mutex, OnceCell, watch};
 
 use crate::browser::{Browser, Control};
 use crate::door::Hold;
@@ -102,9 +103,9 @@ pub struct Tab {
     /// When it was opened.
     pub opened: DateTime<Utc>,
     /// When a tool last used it.
-    pub used: Mutex<DateTime<Utc>>,
+    pub used: watch::Sender<DateTime<Utc>>,
     /// The question its page asks now, where it asks one: rule 7.
-    pub dialog: Mutex<Option<Dialog>>,
+    pub dialog: watch::Sender<Option<Dialog>>,
     /// The references its snapshots give: see
     /// [`snapshot`](crate::snapshot).
     pub references: Mutex<References>,
@@ -113,10 +114,10 @@ pub struct Tab {
     pub windows: Arc<AtomicUsize>,
     /// Where the pointer was last put in its page, for whoever
     /// watches: see [`watch`](crate::watch).
-    pub pointer: Mutex<Option<(f64, f64)>>,
+    pub pointer: watch::Sender<Option<(f64, f64)>>,
     /// What waits for its tool to be reached no more, and holds the
     /// container up meanwhile: rules 4 and 5.
-    following: Mutex<Option<Following>>,
+    following: OnceCell<Following>,
 }
 
 /// A task that ends when this is let go of.
@@ -136,7 +137,7 @@ fn following(state: &Shared, tab: &Arc<Tab>, reach: Reach) {
         // Apart, since closing the tab ends this task.
         tokio::spawn(async move { state.tabs.lost(&id, why).await });
     });
-    *tab.following.lock().unwrap_or_else(PoisonError::into_inner) = Some(Following(task.abort_handle()));
+    let _ = tab.following.set(Following(task.abort_handle()));
 }
 
 impl Tab {
@@ -147,7 +148,7 @@ impl Tab {
 
     /// The question its page asks now: rule 7.
     pub fn asks(&self) -> Option<Dialog> {
-        self.dialog.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.dialog.borrow().clone()
     }
 
     /// Its page's title and path, as the browser has them now.
@@ -178,7 +179,7 @@ impl Tab {
             "title": title,
             "path": path,
             "opened": time(self.opened),
-            "last_used": time(*self.used.lock().unwrap_or_else(PoisonError::into_inner)),
+            "last_used": time(*self.used.borrow()),
             "holds_connection": connections > 0,
             "connections": connections,
         });
@@ -215,7 +216,7 @@ type Pages = Mutex<HashMap<String, (String, Arc<AtomicUsize>)>>;
 /// The tabs.
 #[derive(Default)]
 pub struct Tabs {
-    open: tokio::sync::Mutex<Open>,
+    open: Mutex<Open>,
     /// Kept apart from `open`, so that a window is closed while a tab
     /// is still being opened.
     pages: Pages,
@@ -223,14 +224,14 @@ pub struct Tabs {
 
 /// Forget a tab's context, in the browser and here.
 async fn disposed(pages: &Pages, control: &Control, context: &str) {
-    pages.lock().unwrap_or_else(PoisonError::into_inner).remove(context);
+    pages.lock().await.remove(context);
     let _ = control.told(None, "Target.disposeBrowserContext", json!({ "browserContextId": context })).await;
 }
 
 /// Forget the browser and its tabs: rule 8, and what closing the last
 /// tab comes to.
 async fn emptied(open: &mut Open, pages: &Pages) {
-    pages.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    pages.lock().await.clear();
     for tab in open.tabs.drain(..) {
         tab.proxy.stopped();
     }
@@ -257,7 +258,7 @@ fn listening(state: Shared, control: Arc<Control>) {
                 let info = &event.params["targetInfo"];
                 if let (Some("page"), Some(context), Some(target)) = (info["type"].as_str(), info["browserContextId"].as_str(), info["targetId"].as_str()) {
                     let other = {
-                        let pages = state.tabs.pages.lock().unwrap_or_else(PoisonError::into_inner);
+                        let pages = state.tabs.pages.lock().await;
                         pages.get(context).filter(|(own, _)| own != target).map(|(_, tried)| Arc::clone(tried))
                     };
                     if let Some(tried) = other {
@@ -287,7 +288,7 @@ fn listening(state: Shared, control: Arc<Control>) {
             if let (Some(asked), Some(session)) = (asked, event.session) {
                 let open = state.tabs.open.lock().await;
                 if let Some(tab) = open.tabs.iter().find(|tab| tab.session == session) {
-                    *tab.dialog.lock().unwrap_or_else(PoisonError::into_inner) = asked;
+                    tab.dialog.send_replace(asked);
                 }
             }
         }
@@ -322,7 +323,7 @@ impl Tabs {
             if !open.browser.as_ref().is_some_and(|browser| browser.control.ended())
                 && let Some(tab) = open.tabs.iter().find(|tab| tab.tool == tool)
             {
-                *tab.used.lock().unwrap_or_else(PoisonError::into_inner) = Utc::now();
+                tab.used.send_replace(Utc::now());
                 return Ok((Arc::clone(tab), false));
             }
         }
@@ -338,7 +339,7 @@ impl Tabs {
         }
         // Rule 1: opened by another call meanwhile.
         if let Some(tab) = open.tabs.iter().find(|tab| tab.tool == tool) {
-            *tab.used.lock().unwrap_or_else(PoisonError::into_inner) = Utc::now();
+            tab.used.send_replace(Utc::now());
             return Ok((Arc::clone(tab), false));
         }
         // Rule 5.
@@ -365,7 +366,7 @@ impl Tabs {
                 let target = control.told(None, "Target.createTarget", json!({ "url": "about:blank", "browserContextId": context, "width": SIZE.0, "height": SIZE.1 })).await?;
                 let target = target.get("targetId").and_then(Value::as_str).ok_or("the browser gave the tab no page")?.to_string();
                 // Rule 9: from here on, this is the one page of its context.
-                self.pages.lock().unwrap_or_else(PoisonError::into_inner).insert(context.clone(), (target.clone(), Arc::clone(&windows)));
+                self.pages.lock().await.insert(context.clone(), (target.clone(), Arc::clone(&windows)));
                 let session = control.told(None, "Target.attachToTarget", json!({ "targetId": target, "flatten": true })).await?;
                 let session = session.get("sessionId").and_then(Value::as_str).ok_or("the browser gave the tab no session")?.to_string();
                 control.told(Some(&session), "Page.enable", json!({})).await?;
@@ -439,7 +440,7 @@ impl Tabs {
         };
         open.ever += 1;
         let now = Utc::now();
-        let tab = Arc::new(Tab { id: format!("t{}", open.ever), tool, proxy, control, context, target, session, process, opened: now, used: Mutex::new(now), dialog: Mutex::new(None), references: Mutex::new(References::default()), windows, pointer: Mutex::new(None), following: Mutex::new(None) });
+        let tab = Arc::new(Tab { id: format!("t{}", open.ever), tool, proxy, control, context, target, session, process, opened: now, used: watch::Sender::new(now), dialog: watch::Sender::new(None), references: Mutex::new(References::default()), windows, pointer: watch::Sender::new(None), following: OnceCell::new() });
         open.tabs.push(Arc::clone(&tab));
         // Rules 4 and 5.
         match reach {
@@ -458,7 +459,7 @@ impl Tabs {
             return Err(format!("there is no tab `{id}`: the browser ended, and its tabs with it. `open_frontend` opens one again"));
         }
         let Some(tab) = open.tabs.iter().find(|tab| tab.id == id) else { return Err(none(&open, id)) };
-        *tab.used.lock().unwrap_or_else(PoisonError::into_inner) = Utc::now();
+        tab.used.send_replace(Utc::now());
         Ok(Arc::clone(tab))
     }
 
@@ -569,7 +570,7 @@ pub mod tests {
         let (script, probed) = (Arc::new(Mutex::new(String::new())), Arc::new(AtomicUsize::new(0)));
         let (written, counted) = (Arc::clone(&script), Arc::clone(&probed));
         let app = axum::Router::new()
-            .route("/frontend/", axum::routing::get(move || { let written = Arc::clone(&written); async move { Html(format!("<!doctype html><title>waiting</title><p>a page</p><script>{}</script>", written.lock().expect("the script"))) } }))
+            .route("/frontend/", axum::routing::get(move || { let written = Arc::clone(&written); async move { Html(format!("<!doctype html><title>waiting</title><p>a page</p><script>{}</script>", written.lock().await)) } }))
             .route("/frontend/probe", axum::routing::get(move || { let counted = Arc::clone(&counted); async move { counted.fetch_add(1, Ordering::SeqCst); "probed" } }));
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.expect("a port");
         let address = listener.local_addr().expect("an address").to_string();
@@ -631,7 +632,7 @@ pub mod tests {
         let (tab, _) = state.tabs.opened(&state, &one.link()).await.expect("opened");
         // The second tab's page tries the first tab's proxy, the first tool itself, the
         // civilization's port and the open internet, and then its own frontend.
-        *script.lock().expect("the script") = format!(
+        *script.lock().await = format!(
             "const tried = (address) => fetch(address, {{ mode: 'no-cors' }}).catch(() => null); \
              Promise.all([tried('{}/frontend/probe'), tried('http://{first}/frontend/probe'), tried('http://127.0.0.1:80/civilization'), tried('http://example.com/')]) \
              .then(() => fetch('/frontend/probe')).then((own) => own.text()).then((own) => {{ document.title = 'tried: ' + own; }});",
