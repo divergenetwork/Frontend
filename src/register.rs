@@ -34,7 +34,7 @@ fn agent(request: &Request) -> Result<key::Agent, String> {
 /// 4. Otherwise `204`.
 pub async fn register(State(state): State<Shared>, Json(request): Json<Request>) -> Result<StatusCode, (StatusCode, Json<Value>)> {
     // Rule 1.
-    let arguments = Arguments::read(request.arguments.clone()).map_err(|why| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": why }))))?;
+    let arguments = serde_json::from_value::<Arguments>(request.arguments.clone()).map_err(|error| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": error.to_string() }))))?;
     // Rule 2.
     let agent = agent(&request).map_err(|why| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "owner", "error": why }))))?;
     // Rule 3.

@@ -1,16 +1,16 @@
-//! The tools a list of [`Entry`]s reaches, as the civilization has them
-//! now.
+//! The tools the arguments name, as the civilization has them now.
 //!
 //! The rules:
 //!
-//! 1. **Only what an entry names is asked for.** A tool, and tags, are
-//!    each a list of exactly those. An agent's tools are those of its
+//! 1. **Only what is named is asked for**, an [`Entry`] at a time. The
+//!    tools named, and tags, are each a list of exactly those. An agent's tools are those of its
 //!    template and those attached to it, which its template and its
 //!    record say, and then a list of exactly those: the civilization
 //!    lists the tools of an agent by its name alone, which it may not
 //!    have.
 //! 2. **An empty filter is never sent**: to the civilization it is every
-//!    tool. An agent of no tools is answered with none here.
+//!    tool. No tags and no tools named are no entry, and an agent of no
+//!    tools is answered with none here.
 //! 3. **A reach is watched**: its lists stay open, and it changes as
 //!    they do, until it is let go of.
 //! 4. **An entry the authorizer refuses reaches nothing**, and is not
@@ -30,9 +30,41 @@ use futures_util::{Stream, StreamExt as _};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use crate::arguments::{Entry, Tags};
+use crate::arguments::Only;
 use crate::door::Listed;
 use crate::link::Tool;
+
+/// What is asked for apart from the rest: rule 1.
+#[derive(Debug, Clone)]
+enum Entry {
+    /// Every tool one agent has.
+    Agent(exact::Agent),
+    /// These tools: never none.
+    Tools(Vec<exact::Tool>),
+    /// The tools that carry any one of these tags: never none.
+    Tags(Vec<String>),
+}
+
+/// What `only` asks for, for the Frontend of the agent `own`: rule 2.
+fn entries(only: &Only, own: &exact::Agent) -> Vec<Entry> {
+    let mut agents: Vec<&exact::Agent> = Vec::new();
+    for agent in only.itself.then_some(own).into_iter().chain(&only.agents) {
+        if !agents.contains(&agent) {
+            agents.push(agent);
+        }
+    }
+    let instance = only.instance_scoped.iter().map(|tool| exact::Tool { template: tool.template.clone(), owner: exact::Owner::Agent(tool.owner.clone()) });
+    let template = only.template_scoped.iter().map(|template| exact::Tool { template: template.clone(), owner: exact::Owner::Template });
+    let tools: Vec<exact::Tool> = instance.chain(template).collect();
+    let mut entries: Vec<Entry> = agents.into_iter().cloned().map(Entry::Agent).collect();
+    if !tools.is_empty() {
+        entries.push(Entry::Tools(tools));
+    }
+    if !only.tags.is_empty() {
+        entries.push(Entry::Tags(only.tags.clone()));
+    }
+    entries
+}
 
 /// How long after a failure an entry is asked for again: rule 4.
 const AGAIN: Duration = Duration::from_secs(5);
@@ -83,7 +115,7 @@ struct Found {
     trouble: Option<String>,
 }
 
-/// The tools some entries reach. Letting go of it closes its lists.
+/// The tools the arguments reach. Letting go of it closes its lists.
 pub struct Reach {
     named: Vec<Tool>,
     found: watch::Sender<Vec<Found>>,
@@ -109,20 +141,20 @@ fn tool(key: &exact::Tool) -> Tool {
 }
 
 impl Reach {
-    /// Follow `entries`, for the Frontend of the agent `own`.
-    pub fn followed(source: Arc<impl Source>, entries: &[Entry], own: &exact::Agent) -> Reach {
+    /// Follow what `only` names, for the Frontend of the agent `own`.
+    pub fn followed(source: Arc<impl Source>, only: &Only, own: &exact::Agent) -> Reach {
+        let entries = entries(only, own);
         let found = watch::Sender::new(vec![Found::default(); entries.len()]);
         let mut following = JoinSet::new();
         for (at, entry) in entries.iter().cloned().enumerate() {
             let place = Place { found: found.clone(), at };
-            let (source, own) = (Arc::clone(&source), own.clone());
+            let source = Arc::clone(&source);
             following.spawn(async move {
                 loop {
                     let not = match &entry {
-                        Entry::Itself(_) => agents(&*source, &own, &place).await,
-                        Entry::Agent(of) => agents(&*source, &of.agent, &place).await,
-                        Entry::Tool(key) => listed(&*source, Filter { tools: vec![key.clone()], ..Filter::default() }, &place).await,
-                        Entry::Tags(Tags { any_tags, all_tags }) => listed(&*source, Filter { any_tags: any_tags.clone(), all_tags: all_tags.clone(), ..Filter::default() }, &place).await,
+                        Entry::Agent(agent) => agents(&*source, agent, &place).await,
+                        Entry::Tools(tools) => listed(&*source, Filter { tools: tools.clone(), ..Filter::default() }, &place).await,
+                        Entry::Tags(tags) => listed(&*source, Filter { any_tags: tags.clone(), ..Filter::default() }, &place).await,
                     };
                     // Rule 4.
                     match not {
@@ -133,7 +165,7 @@ impl Reach {
                 }
             });
         }
-        let named = entries.iter().filter_map(|entry| if let Entry::Tool(key) = entry { Some(tool(key)) } else { None }).collect();
+        let named = entries.iter().filter_map(|entry| if let Entry::Tools(tools) = entry { Some(tools) } else { None }).flatten().map(tool).collect();
         Reach { named, found, _following: following }
     }
 
@@ -325,7 +357,6 @@ mod tests {
     use tokio::sync::{Mutex, mpsc};
 
     use super::*;
-    use crate::arguments::{Arguments, Tools};
 
     /// The civilization's part, played by a test: every request is kept,
     /// and each list is said by the test, in the order they were asked for.
@@ -379,8 +410,9 @@ mod tests {
     }
 
     fn follow(fake: &Arc<Fake>, tools: Value) -> Reach {
-        let Tools::Only(entries) = Arguments::read(json!({ "tools": tools })).expect("the arguments").tools else { panic!("a list") };
-        Reach::followed(Arc::clone(fake), &entries, &exact::Agent { template: "9f2c".to_string(), index: 2 })
+        let mut only = json!({ "self": false, "agents": [], "tags": [], "instance_scoped": [], "template_scoped": [] });
+        only.as_object_mut().expect("an object").extend(tools.as_object().expect("an object").clone());
+        Reach::followed(Arc::clone(fake), &serde_json::from_value(only).expect("the arguments"), &exact::Agent { template: "9f2c".to_string(), index: 2 })
     }
 
     /// Wait for the `count`th list of `all`, and take the way to say it.
@@ -400,10 +432,9 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn tags_and_a_tool_ask_for_exactly_themselves() {
+    async fn tags_and_tools_ask_for_exactly_themselves() {
         let fake = Arc::new(Fake::default());
-        let key = json!({ "template": "cc", "owner": "template" });
-        let reach = follow(&fake, json!([{ "any_tags": ["a"], "all_tags": ["b"] }]));
+        let reach = follow(&fake, json!({ "tags": ["a", "b"] }));
         let say = nth(&fake.tools, 0).await;
         say.send(Said::Is(found(&shared("aa")))).expect("said");
         say.send(Said::Whole).expect("said");
@@ -412,16 +443,19 @@ mod tests {
         // Untagged, it is lost at once.
         say.send(Said::Gone(found(&shared("aa")))).expect("said");
         assert!(reach.lost(&shared("aa")).await.contains("not one of the tools"));
-        let named = follow(&fake, json!([key]));
+        let named = follow(&fake, json!({ "template_scoped": ["cc"], "instance_scoped": [{ "template": "dd", "owner": { "template": "9f2c", "index": 1 } }] }));
         let _say = nth(&fake.tools, 1).await;
         assert!(named.reaches(&shared("cc")).await.is_ok(), "named itself, it waits for no list");
-        assert_eq!(*fake.asked.lock().await, [json!({ "any_tags": ["a"], "all_tags": ["b"] }), json!({ "tools": [key] })]);
+        assert!(named.reaches(&Tool { template: "dd".to_string(), agent: Some(("9f2c".to_string(), 1)) }).await.is_ok());
+        let tools = json!([{ "template": "dd", "owner": { "agent": { "template": "9f2c", "index": 1 } } }, { "template": "cc", "owner": "template" }]);
+        assert_eq!(*fake.asked.lock().await, [json!({ "any_tags": ["a", "b"] }), json!({ "tools": tools })]);
     }
 
     #[tokio::test(start_paused = true)]
     async fn self_is_the_tools_of_its_agent_attached_or_of_its_template() {
         let fake = Arc::new(Fake::default());
-        let reach = follow(&fake, json!(["self"]));
+        let reach = follow(&fake, json!({ "self": true, "agents": [{ "template": "9f2c", "index": 2 }] }));
+        // Named twice, it is asked for once.
         let record = nth(&fake.attached, 0).await;
         record.send(Said::Is(templates(&["aa"]))).expect("said");
         record.send(Said::Whole).expect("said");
@@ -447,21 +481,21 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_agent_with_no_tools_asks_for_none_and_never_for_every_tool() {
         let fake = Arc::new(Fake::default());
-        let reach = follow(&fake, json!([{ "agent": { "template": "dead", "index": 1 } }]));
+        let reach = follow(&fake, json!({ "agents": [{ "template": "dead", "index": 1 }] }));
         // An agent that is not there: its list is whole at once.
         nth(&fake.attached, 0).await.send(Said::Whole).expect("said");
         assert!(names(&reach).await.is_empty());
         assert!(reach.whole().await.trouble.is_empty());
         assert_eq!(*fake.asked.lock().await, [json!({ "record": { "template": "dead", "index": 1 } })]);
-        // And no entries at all ask for nothing.
-        assert!(names(&follow(&fake, json!([]))).await.is_empty());
+        // And nothing named asks for nothing.
+        assert!(names(&follow(&fake, json!({}))).await.is_empty());
         assert_eq!(fake.asked.lock().await.len(), 1);
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_refusal_is_final_and_a_failure_is_not() {
         let fake = Arc::new(Fake::default());
-        let reach = follow(&fake, json!([{ "any_tags": ["a"] }]));
+        let reach = follow(&fake, json!({ "tags": ["a"] }));
         let say = nth(&fake.tools, 0).await;
         say.send(Said::Is(found(&shared("aa")))).expect("said");
         say.send(Said::Whole).expect("said");
@@ -478,7 +512,7 @@ mod tests {
         assert_eq!(reach.whole().await.trouble, ["not on Sundays"]);
         // One that never answered is said to have failed, and is not waited for.
         *fake.refusing.lock().await = Some(Not::Failed("down".to_string()));
-        let reach = follow(&fake, json!([{ "any_tags": ["a"] }]));
+        let reach = follow(&fake, json!({ "tags": ["a"] }));
         assert!(reach.reaches(&shared("aa")).await.expect_err("unknown").contains("down"));
     }
 }

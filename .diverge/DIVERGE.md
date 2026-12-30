@@ -10,7 +10,7 @@
     "type": "object",
     "properties": {
       "tools": {
-        "description": "The tools whose frontends the agent may open: the word `\"all\"`, or\na list, each entry of which adds the tools it names.",
+        "description": "The tools whose frontends the agent may open: the word `\"all\"`, or\nan object, each member of which adds the tools it names.",
         "$ref": "#/$defs/Tools"
       }
     },
@@ -20,25 +20,26 @@
     ],
     "examples": [
       {
-        "tools": [
-          "self"
-        ]
+        "tools": {
+          "self": true,
+          "agents": [],
+          "tags": [],
+          "instance_scoped": [],
+          "template_scoped": []
+        }
       }
     ],
     "$defs": {
       "Tools": {
-        "description": "Every tool, or those a list names.",
+        "description": "Every tool, or those an object names.",
         "anyOf": [
           {
             "description": "Every tool.",
             "$ref": "#/$defs/All"
           },
           {
-            "description": "The tools any entry names.",
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/Entry"
-            }
+            "description": "The tools any member names.",
+            "$ref": "#/$defs/Only"
           }
         ]
       },
@@ -52,49 +53,50 @@
           }
         ]
       },
-      "Entry": {
-        "description": "Some tools.",
-        "anyOf": [
-          {
-            "description": "Every tool the agent that has this Frontend has, attached to it or\nof its template.",
-            "$ref": "#/$defs/Itself"
-          },
-          {
-            "description": "Every tool one agent has, attached to it or of its template.",
-            "$ref": "#/$defs/OfAgent"
-          },
-          {
-            "description": "One tool.",
-            "$ref": "#/$defs/ExactTool"
-          },
-          {
-            "description": "The tools that carry some tags.",
-            "$ref": "#/$defs/Tags"
-          }
-        ]
-      },
-      "Itself": {
-        "description": "The word `\"self\"`.",
-        "oneOf": [
-          {
-            "description": "The tools of the agent that has this Frontend.",
-            "type": "string",
-            "const": "self"
-          }
-        ]
-      },
-      "OfAgent": {
-        "description": "One agent's tools.",
+      "Only": {
+        "description": "Some tools. Every member is required, and a list may be empty. An\nagent's tools are those attached to it and those of its template.",
         "type": "object",
         "properties": {
-          "agent": {
-            "description": "The agent, by its template and index.",
-            "$ref": "#/$defs/ExactAgent"
+          "self": {
+            "description": "Whether to add the tools of the agent that has this Frontend.",
+            "type": "boolean"
+          },
+          "agents": {
+            "description": "Add these agents' tools.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ExactAgent"
+            }
+          },
+          "tags": {
+            "description": "Add the tools that carry any one of these tags.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "instance_scoped": {
+            "description": "Add these tools, each one agent's own.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/InstanceScoped"
+            }
+          },
+          "template_scoped": {
+            "description": "Add these shared tools, each by its tool template's id.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false,
         "required": [
-          "agent"
+          "self",
+          "agents",
+          "tags",
+          "instance_scoped",
+          "template_scoped"
         ]
       },
       "ExactAgent": {
@@ -118,8 +120,8 @@
           "index"
         ]
       },
-      "ExactTool": {
-        "description": "One tool, by the tool template it is made from and whose it is. One\nJSON object, `{\"template\":…,\"owner\":…}`. No other member decodes.",
+      "InstanceScoped": {
+        "description": "A tool that is one agent's own.",
         "type": "object",
         "properties": {
           "template": {
@@ -127,8 +129,8 @@
             "type": "string"
           },
           "owner": {
-            "description": "Whose the tool is: see [`Owner`].",
-            "$ref": "#/$defs/ExactOwner"
+            "description": "The agent whose it is.",
+            "$ref": "#/$defs/ExactAgent"
           }
         },
         "additionalProperties": false,
@@ -136,50 +138,6 @@
           "template",
           "owner"
         ]
-      },
-      "ExactOwner": {
-        "description": "Whose a tool is: the one agent it is for, or nobody in particular.\nExternally tagged on the wire, snake case:\n`{\"agent\":{\"template\":…,\"index\":…}}`, or the string `\"template\"`.",
-        "oneOf": [
-          {
-            "description": "The one agent: a tool's whose template's image's `scope` is\n`instance`.",
-            "type": "object",
-            "properties": {
-              "agent": {
-                "$ref": "#/$defs/ExactAgent"
-              }
-            },
-            "required": [
-              "agent"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "description": "Nobody in particular: a tool's whose template's image's `scope`\nis `template`.",
-            "type": "string",
-            "const": "template"
-          }
-        ]
-      },
-      "Tags": {
-        "description": "Tags: at least one, in either member or both.",
-        "type": "object",
-        "properties": {
-          "any_tags": {
-            "description": "The tool carries any one of these.",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "all_tags": {
-            "description": "The tool carries every one of these.",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "additionalProperties": false
       }
     }
   },
@@ -215,22 +173,24 @@ or list it in the `tools` of an agent template:
             "references": [{"registry": "registry.diverge.network", "name": "diverge/frontend"}]},
   "extra_memory": 0,
   "extra_disk": 0,
-  "arguments": {"tools": ["self"]},
+  "arguments": {"tools": {"self": true, "agents": [], "tags": [],
+                          "instance_scoped": [], "template_scoped": []}},
   "authorizer": "admin"
 }
 ```
 
 **`tools`** is the one argument, and it is required: the tools whose
-frontends the agent may open. It is `"all"`, for every tool, or a list,
-where each entry adds some:
+frontends the agent may open. It is `"all"`, for every tool, or an object
+that adds some. Every member of the object is required, and a list may be
+empty:
 
-| entry | the tools it adds |
+| member | the tools it adds |
 |---|---|
-| `"self"` | those of the agent that has this Frontend |
-| `{"agent": {"template": "<agent template id>", "index": 1}}` | those of that agent |
-| `{"any_tags": ["…"]}`, `{"all_tags": ["…"]}`, or both in one entry | those that carry any one, or every one, of the tags |
-| `{"template": "<tool template id>", "owner": "template"}` | that shared tool |
-| `{"template": "<tool template id>", "owner": {"agent": {"template": "<agent template id>", "index": 1}}}` | that tool of that agent |
+| `self` | `true`: those of the agent that has this Frontend |
+| `agents` | those of each agent listed: `{"template": "<agent template id>", "index": 1}` |
+| `tags` | those that carry any one of the tags listed |
+| `instance_scoped` | each tool listed, one agent's own: `{"template": "<tool template id>", "owner": {"template": "<agent template id>", "index": 1}}` |
+| `template_scoped` | each shared tool listed, by its tool template's id |
 
 - **This is what the agent is trusted with.** Whoever may open a
   tool's frontend may do whatever a person could do there.
@@ -240,10 +200,10 @@ where each entry adds some:
 - **It is followed as it changes.** A tool detached, or that loses its
   tag, is no longer one the agent may open, and a tab open on it is
   closed.
-- **Whoever may tag tools, or attach them, decides with you** what an
-  entry of tags or of an agent adds. An agent allowed to do either can
+- **Whoever may tag tools, or attach them, decides with you** what
+  `tags`, `self` and `agents` add. An agent allowed to do either can
   add to its own.
-- **`authorizer`** must allow what the entries need: see
+- **`authorizer`** must allow what `tools` needs: see
   [What it is allowed to do](#what-it-is-allowed-to-do).
 - **Each agent has a Frontend of its own**, with its own tabs.
 - **It has 1.25 GiB of memory.** The browser takes about 300 MiB
@@ -334,8 +294,8 @@ for the tools `tools` names, and gives a justification with each:
 | request | what for |
 |---|---|
 | `tools/frontend` | to open a frontend: one request for each thing a page loads or sends |
-| `tools/list`, of the tools an entry names, or of every tool with `"all"` | to know which tools the agent may open, and to list them |
-| `agents/list`, of one agent, and `agents/templates/get`, of its template, without its arguments | for `"self"` and an `agent` entry: to know which tools it has |
+| `tools/list`, of the tools `tools` names, or of every tool with `"all"` | to know which tools the agent may open, and to list them |
+| `agents/list`, of one agent, and `agents/templates/get`, of its template, without its arguments | for `self` and `agents`: to know which tools it has |
 
 `"admin"` allows them, and everything else on your civilization. To allow
 it only these, name an authorizer tool of yours that does. With `"none"`
@@ -355,7 +315,7 @@ Nothing. Stopped, it has no tabs, and a frontend is opened again.
 
 | what the agent is told | why | what to do |
 |---|---|---|
-| "not one of the tools this Frontend's template lets you open" | No entry of `tools` adds it | Make the template with a `tools` that does, or attach or tag the tool |
+| "not one of the tools this Frontend's template lets you open" | `tools` does not add it | Make the template with a `tools` that does, or attach or tag the tool |
 | "this Frontend is not authorized to…" | The template's `authorizer` does not allow that request | Allow it |
 | "the tab was closed" | The tool was detached, lost its tag, or was deleted | Nothing, or attach or tag it again |
 | The tool's image declares no frontend | That tool has none | Nothing: it has no page to open |

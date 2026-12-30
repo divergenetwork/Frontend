@@ -17,18 +17,18 @@ use serde_json::{Value, json};
 #[schemars(example = example())]
 pub struct Arguments {
     /// The tools whose frontends the agent may open: the word `"all"`, or
-    /// a list, each entry of which adds the tools it names.
+    /// an object, each member of which adds the tools it names.
     pub tools: Tools,
 }
 
-/// Every tool, or those a list names.
+/// Every tool, or those an object names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(untagged, expecting = "`tools` is `\"all\"`, or a list of: `\"self\"`; an agent, `{\"agent\":{\"template\":…,\"index\":…}}`, which is never given by name; tags, `{\"any_tags\":[…]}` or `{\"all_tags\":[…]}`; a tool, `{\"template\":…,\"owner\":…}`, whose owner is `\"template\"` or an agent")]
+#[serde(untagged, expecting = "`tools` is `\"all\"`, or an object of all five of: `self`, true or false; `agents`, a list of `{\"template\":…,\"index\":…}`; `tags`, a list of tags; `instance_scoped`, a list of `{\"template\":…,\"owner\":{\"template\":…,\"index\":…}}`; `template_scoped`, a list of tool template ids. A list may be empty, and an agent is never given by name")]
 pub enum Tools {
     /// Every tool.
     All(All),
-    /// The tools any entry names.
-    Only(Vec<Entry>),
+    /// The tools any member names.
+    Only(Only),
 }
 
 /// The word `"all"`.
@@ -39,98 +39,78 @@ pub enum All {
     All,
 }
 
-/// The word `"self"`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Itself {
-    /// The tools of the agent that has this Frontend.
-    #[serde(rename = "self")]
-    Itself,
-}
-
-/// Some tools.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(untagged)]
-pub enum Entry {
-    /// Every tool the agent that has this Frontend has, attached to it or
-    /// of its template.
-    Itself(Itself),
-    /// Every tool one agent has, attached to it or of its template.
-    Agent(OfAgent),
-    /// One tool.
-    Tool(exact::Tool),
-    /// The tools that carry some tags.
-    Tags(Tags),
-}
-
-/// One agent's tools.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct OfAgent {
-    /// The agent, by its template and index.
-    pub agent: exact::Agent,
-}
-
-/// Tags: at least one, in either member or both.
+/// Some tools. Every member is required, and a list may be empty. An
+/// agent's tools are those attached to it and those of its template.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Tags {
-    /// The tool carries any one of these.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub any_tags: Vec<String>,
-    /// The tool carries every one of these.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub all_tags: Vec<String>,
+pub struct Only {
+    /// Whether to add the tools of the agent that has this Frontend.
+    #[serde(rename = "self")]
+    pub itself: bool,
+    /// Add these agents' tools.
+    pub agents: Vec<exact::Agent>,
+    /// Add the tools that carry any one of these tags.
+    pub tags: Vec<String>,
+    /// Add these tools, each one agent's own.
+    pub instance_scoped: Vec<InstanceScoped>,
+    /// Add these shared tools, each by its tool template's id.
+    pub template_scoped: Vec<String>,
+}
+
+/// A tool that is one agent's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceScoped {
+    /// The tool template, by id.
+    pub template: String,
+    /// The agent whose it is.
+    pub owner: exact::Agent,
 }
 
 /// A template's arguments, as an example of them: the frontends of the
 /// agent's own tools.
 fn example() -> Value {
-    json!({ "tools": ["self"] })
-}
-
-impl Arguments {
-    /// The arguments `given`, or why they are none. An entry of no tags
-    /// is refused: to the civilization, no tags is every tool.
-    pub fn read(given: Value) -> Result<Arguments, String> {
-        let arguments: Arguments = serde_json::from_value(given).map_err(|error| error.to_string())?;
-        if let Tools::Only(entries) = &arguments.tools
-            && entries.iter().any(|entry| matches!(entry, Entry::Tags(tags) if tags.any_tags.is_empty() && tags.all_tags.is_empty()))
-        {
-            return Err("an entry of `tools` names tags, and has none: give `any_tags` or `all_tags` at least one".to_string());
-        }
-        Ok(arguments)
-    }
+    json!({ "tools": { "self": true, "agents": [], "tags": [], "instance_scoped": [], "template_scoped": [] } })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn read(tools: Value) -> Result<Tools, String> {
+        serde_json::from_value::<Arguments>(json!({ "tools": tools })).map(|arguments| arguments.tools).map_err(|error| error.to_string())
+    }
+
     #[test]
     fn the_arguments_are_read() {
-        let read = |tools: Value| Arguments::read(json!({ "tools": tools })).map(|arguments| arguments.tools);
         assert_eq!(read(json!("all")), Ok(Tools::All(All::All)));
-        assert_eq!(read(json!([])), Ok(Tools::Only(Vec::new())));
-        let entries = json!(["self", { "agent": { "template": "9f2c", "index": 2 } }, { "any_tags": ["frontends"] }, { "template": "77aa", "owner": "template" }, { "template": "77aa", "owner": { "agent": { "template": "9f2c", "index": 1 } } }]);
-        let Ok(Tools::Only(all)) = read(entries.clone()) else { panic!("a list") };
-        assert!(matches!(all.as_slice(), [Entry::Itself(_), Entry::Agent(_), Entry::Tags(_), Entry::Tool(_), Entry::Tool(_)]));
-        assert_eq!(serde_json::to_value(&all).expect("JSON"), entries);
+        assert_eq!(read(json!({ "self": false, "agents": [], "tags": [], "instance_scoped": [], "template_scoped": [] })), Ok(Tools::Only(Only::default())));
+        let agent = exact::Agent { template: "9f2c".to_string(), index: 2 };
+        let whole = json!({ "self": true, "agents": [{ "template": "9f2c", "index": 2 }], "tags": ["frontends"], "instance_scoped": [{ "template": "77aa", "owner": { "template": "9f2c", "index": 2 } }], "template_scoped": ["66cc"] });
+        let only = Only { itself: true, agents: vec![agent.clone()], tags: vec!["frontends".to_string()], instance_scoped: vec![InstanceScoped { template: "77aa".to_string(), owner: agent }], template_scoped: vec!["66cc".to_string()] };
+        assert_eq!(read(whole.clone()), Ok(Tools::Only(only.clone())));
+        assert_eq!(serde_json::to_value(only).expect("JSON"), whole);
     }
 
     #[test]
     fn what_is_neither_is_refused() {
-        for wrong in [json!("any"), json!("self"), json!(["all"]), json!(["self", "all"]), json!({ "agent": { "template": "9f2c", "index": 2 } }), json!([{ "any_tags": ["a"], "template": "77aa" }]), json!([{ "tag": "a" }])] {
-            assert!(Arguments::read(json!({ "tools": wrong })).is_err(), "{wrong}");
+        let with = |member: &str, value: Value| {
+            let mut only = json!({ "self": true, "agents": [], "tags": [], "instance_scoped": [], "template_scoped": [] });
+            only[member] = value;
+            only
+        };
+        for wrong in [json!("any"), json!("self"), json!([]), json!({}), json!({ "all": true }), with("self", json!("yes")), with("all", json!(true)), with("agents", json!("all"))] {
+            assert!(read(wrong.clone()).is_err(), "{wrong}");
         }
-        assert!(Arguments::read(json!({})).is_err() && Arguments::read(json!({ "tools": "all", "other": 1 })).is_err());
-        // An agent has no name here, as an agent or as an owner.
-        for named in [json!([{ "agent": { "name": "helper" } }]), json!([{ "agent": { "template": "9f2c", "index": 2, "name": "helper" } }]), json!([{ "template": "77aa", "owner": { "agent": { "name": "helper" } } }])] {
-            assert!(Arguments::read(json!({ "tools": named })).expect_err("refused").contains("never given by name"), "{named}");
+        // Every member is required.
+        for member in ["self", "agents", "tags", "instance_scoped", "template_scoped"] {
+            let mut only = with("self", json!(true));
+            only.as_object_mut().expect("an object").remove(member);
+            assert!(read(only).is_err(), "{member}");
         }
-        // No tags is not every tool.
-        for none in [json!([{}]), json!([{ "any_tags": [] }]), json!(["self", { "any_tags": [], "all_tags": [] }])] {
-            assert!(Arguments::read(json!({ "tools": none })).expect_err("refused").contains("has none"), "{none}");
+        // An agent has no name here.
+        for named in [with("agents", json!([{ "name": "helper" }])), with("agents", json!([{ "template": "9f2c", "index": 2, "name": "helper" }])), with("instance_scoped", json!([{ "template": "77aa", "owner": { "name": "helper" } }]))] {
+            assert!(read(named.clone()).expect_err("refused").contains("never given by name"), "{named}");
         }
     }
 }

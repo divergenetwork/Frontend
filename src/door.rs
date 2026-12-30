@@ -23,8 +23,8 @@
 //!    one for a tool, the request goes straight there, with no civilization:
 //!    for a tool run beside this one to be tried, and for the tests.
 //! 6. **What the arguments name is what may be opened**: every tool, or
-//!    the [`Reach`] of a list. Whether one has a frontend is not in a
-//!    list, and is found when it is opened.
+//!    a [`Reach`]. Whether one has a frontend is not in a list, and is
+//!    found when it is opened.
 //! 7. **A tool with tabs is held up.** A lazy tool is stopped when it
 //!    is idle, and a tab on a page that keeps no connection open
 //!    would let it be. So while there is a tab, a scope is kept open
@@ -320,16 +320,16 @@ impl Source for Asking {
 }
 
 impl Doors {
-    /// What a list in the arguments reaches, followed: rule 6. `None`
+    /// What the arguments reach, followed: rule 6. `None`
     /// where every tool is reached, or it is run by hand.
     pub fn reach(&self, client: &Arc<Client>, own: Option<&Own>) -> Result<Option<Reach>, String> {
         if self.handed() {
             return Ok(None);
         }
         let own = own.ok_or("this Frontend has not been registered yet")?;
-        let Tools::Only(entries) = &own.tools else { return Ok(None) };
+        let Tools::Only(only) = &own.tools else { return Ok(None) };
         let source = Arc::new(Asking { civilization: Arc::clone(&self.civilization), client: Arc::clone(client) });
-        Ok(Some(Reach::followed(source, entries, &own.agent.clone().into())))
+        Ok(Some(Reach::followed(source, only, &own.agent.clone().into())))
     }
 
     /// The tools whose frontends the agent may open, and why any are not
