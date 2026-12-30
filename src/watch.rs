@@ -85,15 +85,15 @@ impl Default for Activity {
 impl Activity {
     /// One thing done: kept, and told to whoever watches.
     async fn done(&self, mut did: Value) {
+        // Numbered, kept and told together, so that a watcher who arrives
+        // meanwhile has it once, and all have them in order.
+        let mut kept = self.kept.lock().await;
         did["number"] = json!(self.ever.fetch_add(1, Ordering::SeqCst) + 1);
         did["at"] = json!(Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true));
-        {
-            let mut kept = self.kept.lock().await;
-            if kept.len() == KEPT {
-                kept.pop_front();
-            }
-            kept.push_back(did.clone());
+        if kept.len() == KEPT {
+            kept.pop_front();
         }
+        kept.push_back(did.clone());
         // No one watching is no one to tell.
         let _ = self.told.send(did);
     }
@@ -383,6 +383,32 @@ mod tests {
         assert_eq!((said("navigate", json!({ "tab": "t1", "path": "/frontend/act" })), said("navigate", json!({ "tab": "t1", "to": "back" }))), ("navigate /frontend/act".to_string(), "navigate back".to_string()));
         assert_eq!((said("wait_for", json!({ "tab": "t1", "text": "Done" })), said("wait_for", json!({ "tab": "t1", "text_gone": "Loading" }))), ("wait_for \"Done\"".to_string(), "wait_for \"Loading\" to go".to_string()));
         assert_eq!((said("zoom", json!({ "tab": "t1", "x0": 0, "y0": 0, "x1": 860, "y1": 200 })), said("take_snapshot", json!({ "tab": "t1" })), said("get_memory", json!({}))), ("zoom 0,0 to 860,200".to_string(), "take_snapshot".to_string(), "get_memory".to_string()));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_watcher_who_arrives_as_things_are_done_has_each_once() {
+        for _ in 0..200 {
+            let activity = Arc::new(Activity::default());
+            let doing: Vec<_> = (0..4)
+                .map(|_| {
+                    let activity = Arc::clone(&activity);
+                    tokio::spawn(async move {
+                        for _ in 0..10 {
+                            activity.done(json!({ "tool": "click" })).await;
+                        }
+                    })
+                })
+                .collect();
+            tokio::task::yield_now().await;
+            let (mut had, mut done) = activity.watched().await;
+            for doing in doing {
+                doing.await.expect("done");
+            }
+            while let Ok(did) = done.try_recv() {
+                had.push(did);
+            }
+            assert_eq!(had.iter().map(|did| did["number"].as_u64().expect("a number")).collect::<Vec<_>>(), (1..=40).collect::<Vec<_>>());
+        }
     }
 
     #[tokio::test]
